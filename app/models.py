@@ -22,7 +22,7 @@ class ParamDef:
 
     id: str
     title: str
-    type: str  # string | integer | decimal | composition
+    type: str  # string | number | composition
     min: float | int | None = None
     max: float | int | None = None
     default: Any = UNSET
@@ -36,12 +36,14 @@ class DomainObject:
     """Готовый объект предметной области.
 
     Значения параметров-составов хранятся как список ID заранее
-    загруженных объектов.
+    загруженных объектов. Именованные связи (`links`) — отдельный
+    от `values` словарь: имя связи → кортеж идентификаторов.
     """
 
     id: str
     class_id: str
     values: dict[str, Any] = field(default_factory=dict)
+    links: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -65,13 +67,29 @@ class StateDef:
 
 
 @dataclass(frozen=True)
+class EmitDef:
+    """Описание отправки события из перехода."""
+
+    event: str
+    link: str
+
+
+@dataclass(frozen=True)
 class TransitionDef:
-    """Переход шаблона процесса."""
+    """Переход шаблона процесса.
+
+    `event is None` — переход по действию пользователя (используется
+    `action`). Иначе переход по событию: `action` пустой, а `source_link`
+    задаёт имя связи получателя для проверки отправителя.
+    """
 
     from_state: str
     action: str
     to_state: str
     condition: Any  # Expression; Any, чтобы не создавать циклический импорт
+    emits: tuple[EmitDef, ...] = ()
+    event: str | None = None
+    source_link: str | None = None
 
 
 @dataclass
@@ -87,6 +105,9 @@ class ProcessTemplate:
     initial_state: str
     transitions: list[TransitionDef]
     by_key: dict[tuple[str, str], list[TransitionDef]] = field(default_factory=dict)
+    by_event_key: dict[tuple[str, str], list[TransitionDef]] = field(
+        default_factory=dict
+    )
 
 
 @dataclass
@@ -96,6 +117,7 @@ class ProcessInstance:
     object_id: str
     template_id: str
     state: str
+    last_action: str | None = None
 
 
 @dataclass(frozen=True)
@@ -119,3 +141,30 @@ class CommandResult:
     @property
     def error(self) -> bool:
         return self.result == "error"
+
+
+@dataclass(frozen=True)
+class PendingEvent:
+    """Ожидающее доставки сообщение о переходе источника."""
+
+    event_id: str
+    event: str
+    source_id: str
+    target_id: str
+    caused_by: str
+
+
+@dataclass(frozen=True)
+class EventResult:
+    """Результат попытки обработки события получателем."""
+
+    event_id: str
+    event: str
+    source: str
+    target: str
+    state_before: str | None
+    state_after: str | None
+    result: str
+    reason: str | None = None
+    reason_code: str | None = None
+    caused_by: str = ""

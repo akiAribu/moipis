@@ -6,7 +6,7 @@ from typing import Any
 
 from .classes import ClassRegistry
 from .errors import ConfigError
-from .models import UNSET, DomainObject, ParamDef
+from .models import UNSET, DomainObject
 
 
 def load_objects(
@@ -15,12 +15,9 @@ def load_objects(
 ) -> dict[str, DomainObject]:
     """Создаёт объекты в памяти и применяет значения по умолчанию.
 
-    Явно указанный null для параметра-состава нормализуется в пустой список:
-    по условию задания незаданный состав — это пустой список. Для скалярных
-    параметров явный null остаётся незаданным значением.
-
     Границы min/max и quantity_min/quantity_max при загрузке не проверяются:
-    они нужны только предикатам переходов.
+    они нужны только предикатам переходов. Связи (`links`) проверяются
+    на существование целевых объектов.
     """
     if raw_objects is None:
         raw_objects = []
@@ -59,20 +56,16 @@ def load_objects(
         for param_id, param in params.items():
             if param_id in raw_values:
                 value = raw_values[param_id]
-                if param.type == "composition":
-                    if value is None:
-                        values[param_id] = []
-                    elif isinstance(value, list):
-                        values[param_id] = list(value)
-                    else:
+                if value is None:
+                    values[param_id] = None
+                elif param.type == "composition":
+                    if not isinstance(value, list):
                         raise ConfigError(
                             f"Объект {object_id!r}: состав {param_id!r} "
                             "должен быть списком ID"
                         )
-                elif value is None:
-                    values[param_id] = None
+                    values[param_id] = list(value)
                 else:
-                    _check_value_type(object_id, param, value)
                     values[param_id] = value
             elif param.type == "composition":
                 values[param_id] = []
@@ -81,37 +74,52 @@ def load_objects(
             else:
                 values[param_id] = None
 
+        links = _parse_links(object_id, raw.get("links"))
+
         objects[object_id] = DomainObject(
-            id=object_id, class_id=class_id, values=values
+            id=object_id, class_id=class_id, values=values, links=links
         )
 
     _validate_composition_refs(objects, registry)
+    _validate_links(objects)
     return objects
 
 
-def _check_value_type(
-    object_id: str,
-    param: ParamDef,
-    value: Any,
-) -> None:
-    if param.type == "integer":
-        if not isinstance(value, int) or isinstance(value, bool):
+def _parse_links(
+    object_id: str, raw: Any
+) -> dict[str, tuple[str, ...]]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ConfigError(f"Объект {object_id!r}: links должен быть объектом")
+
+    links: dict[str, tuple[str, ...]] = {}
+    for link_name, targets in raw.items():
+        if not isinstance(link_name, str) or not link_name:
+            raise ConfigError(f"Объект {object_id!r}: некорректное имя связи")
+        if not isinstance(targets, list):
             raise ConfigError(
-                f"Объект {object_id!r}: параметр {param.id!r} "
-                "должен быть целым числом"
+                f"Объект {object_id!r}: связь {link_name!r} должна быть списком"
             )
-    elif param.type == "decimal":
-        if not isinstance(value, (int, float)) or isinstance(value, bool):
-            raise ConfigError(
-                f"Объект {object_id!r}: параметр {param.id!r} "
-                "должен быть числом"
-            )
-    elif param.type == "string":
-        if not isinstance(value, str):
-            raise ConfigError(
-                f"Объект {object_id!r}: параметр {param.id!r} "
-                "должен быть строкой"
-            )
+        for target_id in targets:
+            if not isinstance(target_id, str) or not target_id:
+                raise ConfigError(
+                    f"Объект {object_id!r}: связь {link_name!r} содержит "
+                    "некорректный идентификатор"
+                )
+        links[link_name] = tuple(targets)
+    return links
+
+
+def _validate_links(objects: dict[str, DomainObject]) -> None:
+    for obj in objects.values():
+        for link_name, targets in obj.links.items():
+            for target_id in targets:
+                if target_id not in objects:
+                    raise ConfigError(
+                        f"Объект {obj.id!r}: связь {link_name!r} ссылается "
+                        f"на неизвестный объект {target_id!r}"
+                    )
 
 
 def _validate_composition_refs(
