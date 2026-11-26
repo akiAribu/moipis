@@ -4,27 +4,45 @@ from __future__ import annotations
 
 import json
 import shlex
+import uuid
 from typing import Any
 
 from .engine import ProcessEngine
 from .errors import CommandParseError
 from .journal import AuditLog
-from .models import CommandResult
+from .models import CommandResult, EventResult
+
+
+def _new_command_id() -> str:
+    return f"cmd-{uuid.uuid4().hex[:10]}"
 
 
 class ProcessService:
-    """Принимает команду, вызывает исполнитель и пишет ровно одну запись."""
+    """Принимает команду, вызывает исполнитель и пишет ровно одну запись.
+
+    После каждой команды вычитывает очередь событий, порождённых переходом,
+    и записывает отдельную запись на каждую попытку доставки.
+    """
 
     def __init__(self, engine: ProcessEngine, log: AuditLog) -> None:
         self.engine = engine
         self.log = log
 
-    def handle(self, command: Any, raw: str | None = None) -> CommandResult:
+    def handle(
+        self,
+        command: Any,
+        raw: str | None = None,
+        command_id: str | None = None,
+    ) -> CommandResult:
+        if command_id is None:
+            command_id = _new_command_id()
+
         if not isinstance(command, dict):
             return self._log_error(
                 command,
                 "invalid_command",
                 "Команда должна быть JSON-объектом",
+                command_id=command_id,
             )
 
         command_type = command.get("type")
@@ -37,6 +55,7 @@ class ProcessService:
                     command,
                     "invalid_command",
                     "Для start нужны поля user и object",
+                    command_id=command_id,
                 )
             result = self.engine.start(user, object_id)
         elif command_type == "action":
@@ -50,19 +69,27 @@ class ProcessService:
                     command,
                     "invalid_command",
                     "Для action нужны поля user, object и action",
+                    command_id=command_id,
                 )
-            result = self.engine.act(user, object_id, action)
+            result = self.engine.act(
+                user, object_id, action, caused_by=command_id
+            )
         else:
             return self._log_error(
                 command,
                 "invalid_command",
                 f"Неизвестный тип команды: {command_type!r}",
+                command_id=command_id,
             )
 
-        self._write(command, result, raw)
+        self._write(command, result, raw, command_id=command_id)
+        for event_result in self.engine.drain_events():
+            self._write_event(event_result)
         return result
 
-    def handle_line(self, line: str, format: str = "auto") -> CommandResult | None:
+    def handle_line(
+        self, line: str, format: str = "auto"
+    ) -> CommandResult | None:
         """Разбирает строку в текстовом или JSON-формате.
 
         Пустая строка не является командой и не попадает в журнал.
@@ -73,14 +100,19 @@ class ProcessService:
         if not text:
             return None
 
+        command_id = _new_command_id()
+
         if format not in {"auto", "text", "json"}:
             return self._log_error(
                 text,
                 "invalid_command",
                 f"Неизвестный формат ввода: {format!r}",
+                command_id=command_id,
             )
 
-        use_json = format == "json" or (format == "auto" and text.startswith("{"))
+        use_json = format == "json" or (
+            format == "auto" and text.startswith("{")
+        )
         if use_json:
             try:
                 command = json.loads(text)
@@ -89,22 +121,27 @@ class ProcessService:
                     text,
                     "invalid_command",
                     f"Некорректный JSON: {exc.msg}",
+                    command_id=command_id,
                 )
-            return self.handle(command, raw=text)
+            return self.handle(command, raw=text, command_id=command_id)
 
         try:
             command = parse_text_command(text)
         except CommandParseError as exc:
-            return self._log_error(text, "invalid_command", str(exc))
-        return self.handle(command, raw=text)
+            return self._log_error(
+                text, "invalid_command", str(exc), command_id=command_id
+            )
+        return self.handle(command, raw=text, command_id=command_id)
 
     def _write(
         self,
         command: dict[str, Any],
         result: CommandResult,
         raw: str | None = None,
+        command_id: str | None = None,
     ) -> None:
         record: dict[str, Any] = {
+            "command_id": command_id,
             "command": command,
             "user": command.get("user"),
             "object": command.get("object"),
@@ -119,15 +156,34 @@ class ProcessService:
             record["reason_code"] = result.reason_code
         self.log.write(record)
 
+    def _write_event(self, event: EventResult) -> None:
+        record: dict[str, Any] = {
+            "type": "event",
+            "event_id": event.event_id,
+            "caused_by": event.caused_by,
+            "event": event.event,
+            "source": event.source,
+            "target": event.target,
+            "state_before": event.state_before,
+            "state_after": event.state_after,
+            "result": event.result,
+            "reason": event.reason,
+        }
+        if event.reason_code is not None:
+            record["reason_code"] = event.reason_code
+        self.log.write(record)
+
     def _log_error(
         self,
         raw: Any,
         code: str,
         reason: str,
+        command_id: str | None = None,
     ) -> CommandResult:
         user = raw.get("user") if isinstance(raw, dict) else None
         object_id = raw.get("object") if isinstance(raw, dict) else None
         record = {
+            "command_id": command_id,
             "command": raw,
             "user": user if _is_nonempty_str(user) else None,
             "object": object_id if _is_nonempty_str(object_id) else None,

@@ -1,5 +1,10 @@
 # Конфигурация варианта 3:
 # «Управление заказом на поставку стандартной продукции».
+#
+# Задание 3-1-2: добавлены класс «customer_company», его процесс проверки,
+# именованные связи customer/orders, предикаты по связанным процессам и
+# событийное взаимодействие (customer_changed). Все старые объекты,
+# процессы, переходы и команды работают без изменений.
 
 roles:
   - id: sales_manager
@@ -18,6 +23,9 @@ roles:
     title: Менеджер исполнения
   - id: observer
     title: Наблюдатель
+  # --- Новое в 3-1-2 ---
+  - id: customer_checker
+    title: Проверяющий компанию-заказчика
 
 users:
   - id: ivanov
@@ -41,6 +49,10 @@ users:
   - id: orlov
     name: Олег Орлов
     roles: [observer]
+  # --- Новое в 3-1-2 ---
+  - id: nikolaev
+    name: Николай Николаев
+    roles: [customer_checker]
 
 classes:
   - id: purchase_order
@@ -99,6 +111,14 @@ classes:
         class: order_item
         quantity_min: 1
         quantity_max: 20
+
+  # --- Новое в 3-1-2: класс компании-заказчика ---
+  - id: customer_company
+    title: Компания-заказчик
+    params:
+      - id: name
+        title: Название
+        type: string
 
 objects:
   - id: item-1
@@ -201,6 +221,25 @@ objects:
       payment_terms: prepayment
       items: [item-1]
 
+  # --- Новое в 3-1-2: демонстрация взаимодействующих процессов ---
+  - id: company-main
+    class: customer_company
+    values:
+      name: ООО «Ромашка»
+    links:
+      orders: [order-interactive]
+
+  - id: order-interactive
+    class: standard_order
+    values:
+      priority: normal
+      total_amount: 250000
+      delivery_days: 10
+      payment_terms: prepayment
+      items: [item-1, item-2]
+    links:
+      customer: [company-main]
+
 processes:
   - id: purchase_order_process
     title: Управление заказом на поставку стандартной продукции
@@ -226,6 +265,9 @@ processes:
         title: Завершить
       - id: reconsider
         title: Рассмотреть повторно
+      # --- Новое в 3-1-2 ---
+      - id: submit_with_customer_check
+        title: Отправить на выполнение с проверкой заказчика
 
     predicates:
       - id: has_items
@@ -259,6 +301,21 @@ processes:
         title: Условия оплаты заданы
         param: payment_terms
         op: filled
+      # --- Новое в 3-1-2: предикаты по связанному процессу ---
+      - id: customer_verified
+        title: Заказчик проверен
+        process: customer
+        field: state
+        op: "="
+        value: verified
+        aggregate: all
+      - id: customer_approved
+        title: Заказчик подтвердил
+        process: customer
+        field: last_action
+        op: "="
+        value: approve
+        aggregate: all
 
     states:
       - id: registration
@@ -294,6 +351,7 @@ processes:
         final: true
 
     transitions:
+      # --- Старые переходы, без изменений ---
       - from: registration
         action: submit
         to: composition_approval
@@ -364,3 +422,52 @@ processes:
       - from: deferred_execution
         action: reconsider
         to: execution
+
+      # --- Новое в 3-1-2: согласование через условие по связанному процессу ---
+      - from: execution_decision
+        action: submit_with_customer_check
+        to: execution
+        condition:
+          - [has_items, delivery_in_range, customer_verified, customer_approved]
+
+      # --- Новое в 3-1-2: обработка события от заказчика ---
+      - from: composition_approval
+        on_event: customer_changed
+        source: customer
+        to: registration
+      - from: execution_decision
+        on_event: customer_changed
+        source: customer
+        to: registration
+
+  # --- Новое в 3-1-2: процесс проверки компании-заказчика ---
+  - id: customer_company_process
+    title: Проверка компании-заказчика
+    class: customer_company
+    create_roles: [customer_checker]
+
+    actions:
+      - id: approve
+        title: Подтвердить
+      - id: revise
+        title: Отправить на повторную проверку
+
+    states:
+      - id: checking
+        title: Проверка
+        initial: true
+        roles: [customer_checker]
+      - id: verified
+        title: Проверен
+        roles: [customer_checker]
+
+    transitions:
+      - from: checking
+        action: approve
+        to: verified
+      - from: verified
+        action: revise
+        to: checking
+        emit:
+          - event: customer_changed
+            to: orders

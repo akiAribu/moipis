@@ -1,17 +1,28 @@
-"""Предикаты, агрегаторы и вычисление значений предметных объектов."""
+"""Предикаты, агрегаторы и вычисление значений предметных объектов.
+
+Помимо проверок параметров объекта поддерживаются предикаты, которые
+смотрят на **связанные процессы**: текущее состояние и последнее
+успешное действие (`last_action`) объекта по именованной связи.
+"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Protocol
 
 from .classes import ClassRegistry
 from .errors import ConfigError
-from .models import UNSET, DomainObject
+from .models import UNSET, DomainObject, ProcessInstance
+
+
+class ProcessLookup(Protocol):
+    """Контракт репозитория процессов, нужный предикатам."""
+
+    def get(self, object_id: str) -> ProcessInstance | None: ...
 
 
 class AggregateRegistry:
-    """Заменяемый реестр агрегаторов для путей состава."""
+    """Заменяемый реестр агрегаторов для путей состава и связей."""
 
     def __init__(self, funcs: dict[str, Callable[[Iterable[Any]], bool]] | None = None):
         self._funcs = dict(funcs) if funcs is not None else {"all": all, "any": any}
@@ -27,17 +38,29 @@ class AggregateRegistry:
 
 @dataclass(frozen=True)
 class EvalContext:
-    """Контекст вычисления предиката."""
+    """Контекст вычисления предиката.
+
+    `repository` опционален: если он не задан, предикаты по связанным
+    процессам всегда ложны.
+    """
 
     object: DomainObject
     registry: ClassRegistry
     objects: dict[str, DomainObject]
     aggregates: AggregateRegistry
+    repository: ProcessLookup | None = None
 
 
 @dataclass(frozen=True)
 class Predicate:
-    """Именованный предикат из конфигурации."""
+    """Именованный предикат из конфигурации.
+
+    Два режима:
+    - по параметру (`param`): `class`, `filled`, `in_range`, сравнения
+      (`=`, `!=`, `<`, `<=`, `>`, `>=`);
+    - по связанному процессу (`process_link`): поле `state` или
+      `last_action`, оператор `=` или `!=`, обязательный `aggregate`.
+    """
 
     id: str
     op: str
@@ -45,8 +68,14 @@ class Predicate:
     value: Any = UNSET
     aggregate: str | None = None
     class_id: str | None = None
+    # связанные процессы
+    process_link: str | None = None
+    field: str | None = None
 
     def evaluate(self, ctx: EvalContext) -> bool:
+        if self.process_link is not None:
+            return self._eval_process(ctx)
+
         if self.op == "class":
             if self.class_id is None:
                 return False
@@ -80,6 +109,51 @@ class Predicate:
             return ctx.aggregates.get(self.aggregate)(results)
 
         return self._eval_scalar(ctx.object, self.param, ctx)
+
+    def _eval_process(self, ctx: EvalContext) -> bool:
+        """Проверка состояния/последнего действия связанных процессов.
+
+        Правила задания 3-1-2:
+        - нет связи или список пуст → ложь (в том числе для `all`);
+        - процесс не запущен → ложь;
+        - `last_action` ещё не задан → ложь (включая `!=`);
+        - иначе — сравнение по `=`/`!=` и агрегатор из конфигурации.
+        """
+        if self.process_link is None or self.field is None:
+            return False
+        target_ids = ctx.object.links.get(self.process_link, ())
+        if not target_ids:
+            return False
+
+        results: list[bool] = []
+        for target_id in target_ids:
+            instance = (
+                ctx.repository.get(target_id) if ctx.repository is not None else None
+            )
+            if instance is None:
+                results.append(False)
+                continue
+
+            if self.field == "state":
+                actual: str | None = instance.state
+            elif self.field == "last_action":
+                actual = instance.last_action
+            else:
+                results.append(False)
+                continue
+
+            if actual is None:
+                results.append(False)
+                continue
+
+            if self.op == "=":
+                results.append(actual == self.value)
+            elif self.op == "!=":
+                results.append(actual != self.value)
+            else:
+                results.append(False)
+
+        return ctx.aggregates.get(self.aggregate)(results)
 
     def _eval_scalar(
         self,

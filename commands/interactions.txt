@@ -1,0 +1,52 @@
+# Участники:
+#   order-interactive (standard_order)  <—связь customer—>  company-main (customer_company)
+#   purchase_order_process                customer_company_process
+# Пользователи:
+#   ivanov (sales_manager), petrov (composition_department),
+#   sidorov (pricing_department, finance_department),
+#   kuznetsov (logistics_department), smirnov (execution_manager),
+#   nikolaev (customer_checker).
+# =========================================================
+
+# --- Сценарий 1. Отказ исходного действия → событие не порождается ---
+# Заказчик в checking; revise из checking недоступен, заказ НЕ запущен.
+# Ожидаем: rejected/action_not_allowed у company-main.
+start nikolaev company-main
+action nikolaev company-main revise
+
+# --- Сценарий 2. Отказ доставки незапущенному получателю ---
+# Заказчик подтверждён; order-interactive ещё не стартовал.
+# revise породит customer_changed, но доставка упадёт (process_not_started),
+# а сам источник успешно перейдёт в checking.
+action nikolaev company-main approve
+action nikolaev company-main revise
+
+# --- Сценарий 3. Событие меняет состояние получателя ---
+# Запускаем заказ и продвигаем в composition_approval.
+start ivanov order-interactive
+action ivanov order-interactive submit
+# Заказчик снова подтверждает и просит повторить проверку →
+# customer_changed автоматически возвращает заказ в registration.
+action nikolaev company-main approve
+action nikolaev company-main revise
+
+# --- Сценарий 4. Условие по связанному процессу: отказ, потом успех ---
+# Прогоняем заказ до execution_decision.
+action ivanov order-interactive submit
+action petrov order-interactive approve
+action sidorov order-interactive approve
+action kuznetsov order-interactive approve
+action sidorov order-interactive approve
+
+# Заказчик в checking, last_action=revise → условие ложно.
+action smirnov order-interactive submit_with_customer_check
+
+# Заказчик подтверждает; повтор команды проходит.
+action nikolaev company-main approve
+action smirnov order-interactive submit_with_customer_check
+action smirnov order-interactive complete
+
+# --- Сценарий 5. Отказ доставки в завершённый процесс ---
+# order-interactive в completed; revise породит событие,
+# получатель отклонит его с process_finished.
+action nikolaev company-main revise

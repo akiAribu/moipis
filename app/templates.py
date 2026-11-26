@@ -7,11 +7,13 @@ from typing import Any
 from .classes import ClassRegistry
 from .errors import ConfigError
 from .expressions import Expression, compile_condition
-from .models import ProcessTemplate, StateDef, TransitionDef
+from .models import EmitDef, ProcessTemplate, StateDef, TransitionDef
 from .predicates import AggregateRegistry, Predicate
 
 _ALLOWED_OPS = {"filled", "=", "!=", "<", "<=", ">", ">=", "in_range", "class"}
 _NUMERIC_OPS = {"<", "<=", ">", ">="}
+_PROCESS_OPS = {"=", "!="}
+_PROCESS_FIELDS = {"state", "last_action"}
 
 
 class TemplateCatalog:
@@ -46,9 +48,7 @@ def load_templates(
 
     templates: list[ProcessTemplate] = []
     for raw in raw_processes:
-        templates.append(
-            _load_template(raw, registry, aggregates, role_ids)
-        )
+        templates.append(_load_template(raw, registry, aggregates, role_ids))
     return TemplateCatalog(templates)
 
 
@@ -90,10 +90,16 @@ def _load_template(
     )
 
     by_key: dict[tuple[str, str], list[TransitionDef]] = {}
+    by_event_key: dict[tuple[str, str], list[TransitionDef]] = {}
     for transition in transitions:
-        by_key.setdefault(
-            (transition.from_state, transition.action), []
-        ).append(transition)
+        if transition.event is not None:
+            by_event_key.setdefault(
+                (transition.from_state, transition.event), []
+            ).append(transition)
+        else:
+            by_key.setdefault(
+                (transition.from_state, transition.action), []
+            ).append(transition)
 
     return ProcessTemplate(
         id=template_id,
@@ -105,6 +111,7 @@ def _load_template(
         initial_state=initial_state,
         transitions=transitions,
         by_key=by_key,
+        by_event_key=by_event_key,
     )
 
 
@@ -119,12 +126,11 @@ def _parse_roles(raw: Any, role_ids: set[str], where: str) -> tuple[str, ...]:
     return tuple(raw)
 
 
-def _parse_actions(
-    template_id: str,
-    raw: Any,
-) -> dict[str, str]:
+def _parse_actions(template_id: str, raw: Any) -> dict[str, str]:
     if not isinstance(raw, list) or not raw:
-        raise ConfigError(f"Шаблон {template_id!r}: actions должен быть непустым списком")
+        raise ConfigError(
+            f"Шаблон {template_id!r}: actions должен быть непустым списком"
+        )
     actions: dict[str, str] = {}
     for item in raw:
         if not isinstance(item, dict):
@@ -146,7 +152,9 @@ def _parse_states(
     role_ids: set[str],
 ) -> tuple[dict[str, StateDef], str]:
     if not isinstance(raw, list) or not raw:
-        raise ConfigError(f"Шаблон {template_id!r}: states должен быть непустым списком")
+        raise ConfigError(
+            f"Шаблон {template_id!r}: states должен быть непустым списком"
+        )
 
     states: dict[str, StateDef] = {}
     initial: list[str] = []
@@ -224,6 +232,15 @@ def _parse_predicate(
     predicate_id = raw.get("id")
     if not isinstance(predicate_id, str) or not predicate_id:
         raise ConfigError(f"Шаблон {template_id!r}: у предиката отсутствует id")
+
+    if raw.get("process") is not None:
+        if raw.get("param") is not None:
+            raise ConfigError(
+                f"Шаблон {template_id!r}, предикат {predicate_id!r}: "
+                "нельзя одновременно задавать param и process"
+            )
+        return _parse_process_predicate(template_id, raw, predicate_id, aggregates)
+
     op = raw.get("op")
     if op not in _ALLOWED_OPS:
         raise ConfigError(
@@ -330,6 +347,83 @@ def _parse_predicate(
     )
 
 
+def _parse_process_predicate(
+    template_id: str,
+    raw: Any,
+    predicate_id: str,
+    aggregates: AggregateRegistry,
+) -> Predicate:
+    process_link = raw.get("process")
+    if not isinstance(process_link, str) or not process_link:
+        raise ConfigError(
+            f"Шаблон {template_id!r}, предикат {predicate_id!r}: "
+            "process должен быть непустой строкой"
+        )
+    field = raw.get("field")
+    if field not in _PROCESS_FIELDS:
+        raise ConfigError(
+            f"Шаблон {template_id!r}, предикат {predicate_id!r}: "
+            f"field должен быть одним из {sorted(_PROCESS_FIELDS)}"
+        )
+    op = raw.get("op")
+    if op not in _PROCESS_OPS:
+        raise ConfigError(
+            f"Шаблон {template_id!r}, предикат {predicate_id!r}: "
+            f"для предиката по процессу допустимы операторы {sorted(_PROCESS_OPS)}"
+        )
+    if "value" not in raw:
+        raise ConfigError(
+            f"Шаблон {template_id!r}, предикат {predicate_id!r}: "
+            "для предиката по процессу нужно указать value"
+        )
+    value = raw["value"]
+    if not isinstance(value, str) or not value:
+        raise ConfigError(
+            f"Шаблон {template_id!r}, предикат {predicate_id!r}: "
+            "value должно быть непустой строкой"
+        )
+    aggregate_name = raw.get("aggregate")
+    if not isinstance(aggregate_name, str) or not aggregate_name:
+        raise ConfigError(
+            f"Шаблон {template_id!r}, предикат {predicate_id!r}: "
+            "для предиката по процессу обязателен aggregate"
+        )
+    aggregates.get(aggregate_name)
+    return Predicate(
+        id=predicate_id,
+        op=op,
+        process_link=process_link,
+        field=field,
+        value=value,
+        aggregate=aggregate_name,
+    )
+
+
+def _parse_emits(template_id: str, raw: Any) -> tuple[EmitDef, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise ConfigError(f"Шаблон {template_id!r}: emit должен быть списком")
+    emits: list[EmitDef] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ConfigError(
+                f"Шаблон {template_id!r}: элемент emit должен быть объектом"
+            )
+        event_name = item.get("event")
+        link = item.get("to")
+        if not isinstance(event_name, str) or not event_name:
+            raise ConfigError(
+                f"Шаблон {template_id!r}: в emit нужно указать event"
+            )
+        if not isinstance(link, str) or not link:
+            raise ConfigError(
+                f"Шаблон {template_id!r}: в emit нужно указать to (имя связи)"
+            )
+        emits.append(EmitDef(event=event_name, link=link))
+    return tuple(emits)
+
+
 def _parse_transitions(
     template_id: str,
     raw: Any,
@@ -347,7 +441,6 @@ def _parse_transitions(
         if not isinstance(item, dict):
             raise ConfigError(f"Шаблон {template_id!r}: переход должен быть объектом")
         from_state = item.get("from")
-        action = item.get("action")
         to_state = item.get("to")
         if from_state not in states:
             raise ConfigError(
@@ -359,20 +452,54 @@ def _parse_transitions(
                 f"Шаблон {template_id!r}: переход в неизвестное состояние "
                 f"{to_state!r}"
             )
-        if action not in actions:
+
+        event_name = item.get("on_event")
+        action_name = item.get("action")
+        if event_name is not None and action_name is not None:
             raise ConfigError(
-                f"Шаблон {template_id!r}: переход использует неизвестное действие "
-                f"{action!r}"
+                f"Шаблон {template_id!r}: переход не может одновременно "
+                "задавать action и on_event"
             )
+        if event_name is None and action_name is None:
+            raise ConfigError(
+                f"Шаблон {template_id!r}: переход должен задавать action или on_event"
+            )
+
+        emits = _parse_emits(template_id, item.get("emit"))
         condition: Expression = compile_condition(item.get("condition"), predicates)
-        transitions.append(
-            TransitionDef(
-                from_state=from_state,
-                action=action,
-                to_state=to_state,
-                condition=condition,
+
+        if event_name is not None:
+            source_link = item.get("source")
+            if not isinstance(source_link, str) or not source_link:
+                raise ConfigError(
+                    f"Шаблон {template_id!r}: для on_event нужно указать source"
+                )
+            transitions.append(
+                TransitionDef(
+                    from_state=from_state,
+                    action="",
+                    to_state=to_state,
+                    condition=condition,
+                    emits=emits,
+                    event=event_name,
+                    source_link=source_link,
+                )
             )
-        )
+        else:
+            if action_name not in actions:
+                raise ConfigError(
+                    f"Шаблон {template_id!r}: переход использует неизвестное действие "
+                    f"{action_name!r}"
+                )
+            transitions.append(
+                TransitionDef(
+                    from_state=from_state,
+                    action=action_name,
+                    to_state=to_state,
+                    condition=condition,
+                    emits=emits,
+                )
+            )
     return transitions
 
 
