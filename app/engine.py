@@ -1,18 +1,26 @@
-"""Исполнитель процессов: запуск, выбор перехода, обновление состояния."""
+"""Исполнитель процессов: запуск, выбор перехода, обновление состояния, события."""
 
 from __future__ import annotations
 
+import uuid
+from collections import deque
 from typing import Iterable
 
 from .classes import ClassRegistry
 from .models import (
     CommandResult,
     DomainObject,
+    EventResult,
+    PendingEvent,
     ProcessInstance,
     User,
 )
 from .predicates import AggregateRegistry, EvalContext
 from .templates import TemplateCatalog
+
+
+def _new_event_id() -> str:
+    return f"evt-{uuid.uuid4().hex[:10]}"
 
 
 class ProcessRepository:
@@ -48,7 +56,9 @@ class ProcessEngine:
         self.templates = templates
         self.aggregates = aggregates
         self.repository = ProcessRepository()
+        self._pending_events: deque[PendingEvent] = deque()
 
+    # ------------------------------------------------------------------ start
     def start(self, user_id: str, object_id: str) -> CommandResult:
         user = self.users.get(user_id)
         if user is None:
@@ -99,7 +109,14 @@ class ProcessEngine:
             state_after=instance.state,
         )
 
-    def act(self, user_id: str, object_id: str, action_id: str) -> CommandResult:
+    # -------------------------------------------------------------------- act
+    def act(
+        self,
+        user_id: str,
+        object_id: str,
+        action_id: str,
+        caused_by: str | None = None,
+    ) -> CommandResult:
         instance = self.repository.get(object_id)
         user = self.users.get(user_id)
 
@@ -173,6 +190,7 @@ class ProcessEngine:
             registry=self.registry,
             objects=self.objects,
             aggregates=self.aggregates,
+            repository=self.repository,
         )
         matched = [
             transition
@@ -195,12 +213,222 @@ class ProcessEngine:
                 state,
             )
 
-        target = matched[0].to_state
-        instance.state = target
+        transition = matched[0]
+
+        # Проверяем возможность отправки событий до изменения состояния.
+        for emit_def in transition.emits:
+            if not obj.links.get(emit_def.link):
+                return _rejected(
+                    "emit_link_missing",
+                    f"Связь {emit_def.link!r} для отправки события "
+                    "отсутствует или пуста",
+                    state,
+                    state,
+                )
+
+        # Применяем переход.
+        instance.state = transition.to_state
+        instance.last_action = action_id
+
+        # Ставим события в очередь.
+        for emit_def in transition.emits:
+            for target_id in obj.links[emit_def.link]:
+                self._pending_events.append(
+                    PendingEvent(
+                        event_id=_new_event_id(),
+                        event=emit_def.event,
+                        source_id=object_id,
+                        target_id=target_id,
+                        caused_by=caused_by or "",
+                    )
+                )
+
         return CommandResult(
             result="accepted",
             state_before=state,
-            state_after=target,
+            state_after=transition.to_state,
+        )
+
+    # ---------------------------------------------------------- event draining
+    def drain_events(self) -> list[EventResult]:
+        """Разбирает очередь событий в порядке создания.
+
+        Событие, порождённое получателем, добавляется в конец очереди и
+        обрабатывается в этом же вызове.
+        """
+        results: list[EventResult] = []
+        while self._pending_events:
+            event = self._pending_events.popleft()
+            results.append(self._process_event(event))
+        return results
+
+    def _process_event(self, event: PendingEvent) -> EventResult:
+        def _reject(
+            code: str,
+            reason: str,
+            state_before: str | None = None,
+            state_after: str | None = None,
+        ) -> EventResult:
+            return EventResult(
+                event_id=event.event_id,
+                event=event.event,
+                source=event.source_id,
+                target=event.target_id,
+                state_before=state_before,
+                state_after=state_after,
+                result="rejected",
+                reason=reason,
+                reason_code=code,
+                caused_by=event.caused_by,
+            )
+
+        def _error(code: str, reason: str, state: str | None = None) -> EventResult:
+            return EventResult(
+                event_id=event.event_id,
+                event=event.event,
+                source=event.source_id,
+                target=event.target_id,
+                state_before=state,
+                state_after=state,
+                result="error",
+                reason=reason,
+                reason_code=code,
+                caused_by=event.caused_by,
+            )
+
+        instance = self.repository.get(event.target_id)
+        if instance is None:
+            return _reject(
+                "process_not_started",
+                f"Процесс над объектом {event.target_id!r} не запущен",
+            )
+
+        target_obj = self.objects.get(event.target_id)
+        if target_obj is None:
+            return _error(
+                "object_not_found",
+                f"Объект {event.target_id!r} не найден",
+                instance.state,
+            )
+
+        template = self.templates.for_class(target_obj.class_id)
+        if template is None:
+            return _error(
+                "template_not_found",
+                f"Для класса {target_obj.class_id!r} нет шаблона процесса",
+                instance.state,
+            )
+
+        state = instance.state
+        state_def = template.states.get(state)
+        if state_def is None:
+            return _error(
+                "state_not_found",
+                f"Состояние {state!r} отсутствует в шаблоне",
+                state,
+            )
+
+        if state_def.final:
+            return _reject(
+                "process_finished",
+                "Процесс уже завершён",
+                state,
+                state,
+            )
+
+        candidates = template.by_event_key.get((state, event.event), [])
+        if not candidates:
+            return _reject(
+                "event_not_allowed",
+                f"Событие {event.event!r} не обрабатывается в состоянии {state!r}",
+                state,
+                state,
+            )
+
+        # Проверка отправителя по связи у получателя.
+        allowed: list = []
+        for transition in candidates:
+            link = transition.source_link or ""
+            if event.source_id in target_obj.links.get(link, ()):
+                allowed.append(transition)
+
+        if not allowed:
+            source_links = ", ".join(
+                sorted({t.source_link for t in candidates if t.source_link})
+            )
+            return _reject(
+                "source_not_allowed",
+                f"Источник {event.source_id!r} не входит в связь ({source_links})",
+                state,
+                state,
+            )
+
+        context = EvalContext(
+            object=target_obj,
+            registry=self.registry,
+            objects=self.objects,
+            aggregates=self.aggregates,
+            repository=self.repository,
+        )
+        matched = [
+            transition
+            for transition in allowed
+            if transition.condition.evaluate(context)
+        ]
+
+        if not matched:
+            return _reject(
+                "condition_not_met",
+                "Условие перехода по событию не выполнено",
+                state,
+                state,
+            )
+
+        if len(matched) > 1:
+            return _error(
+                "ambiguous_transition",
+                "Неоднозначный переход по событию",
+                state,
+            )
+
+        transition = matched[0]
+
+        # Проверка исходящих событий этого перехода до изменения состояния.
+        for emit_def in transition.emits:
+            if not target_obj.links.get(emit_def.link):
+                return _reject(
+                    "emit_link_missing",
+                    f"Связь {emit_def.link!r} для отправки события "
+                    "отсутствует или пуста",
+                    state,
+                    state,
+                )
+
+        new_state = transition.to_state
+        instance.state = new_state
+        # last_action не меняем: обработка события не является действием пользователя.
+
+        for emit_def in transition.emits:
+            for next_target_id in target_obj.links[emit_def.link]:
+                self._pending_events.append(
+                    PendingEvent(
+                        event_id=_new_event_id(),
+                        event=emit_def.event,
+                        source_id=event.target_id,
+                        target_id=next_target_id,
+                        caused_by=event.event_id,
+                    )
+                )
+
+        return EventResult(
+            event_id=event.event_id,
+            event=event.event,
+            source=event.source_id,
+            target=event.target_id,
+            state_before=state,
+            state_after=new_state,
+            result="accepted",
+            caused_by=event.caused_by,
         )
 
 

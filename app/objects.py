@@ -16,7 +16,8 @@ def load_objects(
     """Создаёт объекты в памяти и применяет значения по умолчанию.
 
     Границы min/max и quantity_min/quantity_max при загрузке не проверяются:
-    они нужны только предикатам переходов.
+    они нужны только предикатам переходов. Связи (`links`) проверяются
+    на существование целевых объектов.
     """
     if raw_objects is None:
         raw_objects = []
@@ -73,12 +74,52 @@ def load_objects(
             else:
                 values[param_id] = None
 
+        links = _parse_links(object_id, raw.get("links"))
+
         objects[object_id] = DomainObject(
-            id=object_id, class_id=class_id, values=values
+            id=object_id, class_id=class_id, values=values, links=links
         )
 
     _validate_composition_refs(objects, registry)
+    _validate_links(objects)
     return objects
+
+
+def _parse_links(
+    object_id: str, raw: Any
+) -> dict[str, tuple[str, ...]]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ConfigError(f"Объект {object_id!r}: links должен быть объектом")
+
+    links: dict[str, tuple[str, ...]] = {}
+    for link_name, targets in raw.items():
+        if not isinstance(link_name, str) or not link_name:
+            raise ConfigError(f"Объект {object_id!r}: некорректное имя связи")
+        if not isinstance(targets, list):
+            raise ConfigError(
+                f"Объект {object_id!r}: связь {link_name!r} должна быть списком"
+            )
+        for target_id in targets:
+            if not isinstance(target_id, str) or not target_id:
+                raise ConfigError(
+                    f"Объект {object_id!r}: связь {link_name!r} содержит "
+                    "некорректный идентификатор"
+                )
+        links[link_name] = tuple(targets)
+    return links
+
+
+def _validate_links(objects: dict[str, DomainObject]) -> None:
+    for obj in objects.values():
+        for link_name, targets in obj.links.items():
+            for target_id in targets:
+                if target_id not in objects:
+                    raise ConfigError(
+                        f"Объект {obj.id!r}: связь {link_name!r} ссылается "
+                        f"на неизвестный объект {target_id!r}"
+                    )
 
 
 def _validate_composition_refs(
