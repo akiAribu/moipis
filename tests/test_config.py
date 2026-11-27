@@ -39,11 +39,13 @@ def test_process_transitions_match_figure_3(make_runtime):
     runtime = make_runtime()
     template = runtime.templates.for_class("standard_order")
     assert template is not None
-    actual = {
+
+    action_transitions = {
         (transition.from_state, transition.action): transition.to_state
         for transition in template.transitions
+        if transition.event is None
     }
-    expected = {
+    expected_actions = {
         ("registration", "submit"): "composition_approval",
         ("composition_approval", "approve"): "price_approval",
         ("composition_approval", "defer"): "deferred_review",
@@ -65,7 +67,47 @@ def test_process_transitions_match_figure_3(make_runtime):
         ("execution", "complete"): "completed",
     }
 
-    assert actual == expected
+    assert action_transitions == expected_actions
+
+    event_transitions = {
+        (transition.from_state, transition.event, transition.source_link): (
+            transition.to_state
+        )
+        for transition in template.transitions
+        if transition.event is not None
+    }
+    assert event_transitions == {
+        ("composition_approval", "customer_changed", "customer"): "registration",
+        ("execution_decision", "customer_changed", "customer"): "registration",
+    }
+
+
+def test_customer_company_process_is_configured(make_runtime):
+    runtime = make_runtime()
+    template = runtime.templates.for_class("customer_company")
+    assert template is not None
+    assert template.initial_state == "checking"
+    assert set(template.states) == {"checking", "verified"}
+
+    revise = template.by_key[("verified", "revise")][0]
+    assert revise.to_state == "checking"
+    assert [(emit.event, emit.link) for emit in revise.emits] == [
+        ("customer_changed", "orders")
+    ]
+
+
+def test_interaction_links_are_stored_separately_from_values(make_runtime):
+    runtime = make_runtime()
+
+    order = runtime.objects["order-interactive"]
+    company = runtime.objects["company-main"]
+
+    assert order.links["customer"] == ("company-main",)
+    assert company.links["orders"] == ("order-interactive",)
+    assert "customer" not in order.values
+    assert "orders" not in company.values
+    # Связи направленные: обратная связь автоматически не создаётся.
+    assert order.links != company.links
 
 
 def test_composition_null_and_missing_become_empty(make_runtime):

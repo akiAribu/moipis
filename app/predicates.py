@@ -58,6 +58,8 @@ class Predicate:
     Два режима:
     - по параметру (`param`): `class`, `filled`, `in_range`, сравнения
       (`=`, `!=`, `<`, `<=`, `>`, `>=`);
+    - по связям (`op: links_empty`): проверяет, что у объекта нет
+      связанных объектов по имени связи `link` (связь отсутствует или пуста);
     - по связанному процессу (`process_link`): поле `state` или
       `last_action`, оператор `=` или `!=`, обязательный `aggregate`.
     """
@@ -68,6 +70,8 @@ class Predicate:
     value: Any = UNSET
     aggregate: str | None = None
     class_id: str | None = None
+    # связи объектов
+    link: str | None = None
     # связанные процессы
     process_link: str | None = None
     field: str | None = None
@@ -75,6 +79,12 @@ class Predicate:
     def evaluate(self, ctx: EvalContext) -> bool:
         if self.process_link is not None:
             return self._eval_process(ctx)
+
+        if self.op == "links_empty":
+            # Связь отсутствует или её список пуст (нет связанных объектов).
+            if self.link is None:
+                return True
+            return not ctx.object.links.get(self.link)
 
         if self.op == "class":
             if self.class_id is None:

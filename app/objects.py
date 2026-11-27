@@ -56,16 +56,21 @@ def load_objects(
         for param_id, param in params.items():
             if param_id in raw_values:
                 value = raw_values[param_id]
-                if value is None:
-                    values[param_id] = None
-                elif param.type == "composition":
-                    if not isinstance(value, list):
+                if param.type == "composition":
+                    # Явный null для состава нормализуется в пустой список.
+                    if value is None:
+                        values[param_id] = []
+                    elif not isinstance(value, list):
                         raise ConfigError(
                             f"Объект {object_id!r}: состав {param_id!r} "
                             "должен быть списком ID"
                         )
-                    values[param_id] = list(value)
+                    else:
+                        values[param_id] = list(value)
+                elif value is None:
+                    values[param_id] = None
                 else:
+                    _validate_scalar(object_id, param_id, param.type, value)
                     values[param_id] = value
             elif param.type == "composition":
                 values[param_id] = []
@@ -83,6 +88,30 @@ def load_objects(
     _validate_composition_refs(objects, registry)
     _validate_links(objects)
     return objects
+
+
+def _validate_scalar(
+    object_id: str,
+    param_id: str,
+    param_type: str,
+    value: Any,
+) -> None:
+    """Проверяет, что явное значение соответствует типу параметра."""
+    if param_type == "string":
+        valid = isinstance(value, str)
+        expected = "строкой"
+    elif param_type == "integer":
+        valid = isinstance(value, int) and not isinstance(value, bool)
+        expected = "целым числом"
+    elif param_type == "decimal":
+        valid = isinstance(value, (int, float)) and not isinstance(value, bool)
+        expected = "числом"
+    else:
+        return
+    if not valid:
+        raise ConfigError(
+            f"Объект {object_id!r}: значение {param_id!r} должно быть {expected}"
+        )
 
 
 def _parse_links(

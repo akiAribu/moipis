@@ -10,7 +10,7 @@ from .expressions import Expression, compile_condition
 from .models import EmitDef, ProcessTemplate, StateDef, TransitionDef
 from .predicates import AggregateRegistry, Predicate
 
-_ALLOWED_OPS = {"filled", "=", "!=", "<", "<=", ">", ">=", "in_range", "class"}
+_ALLOWED_OPS = {"filled", "=", "!=", "<", "<=", ">", ">=", "in_range", "class", "links_empty"}
 _NUMERIC_OPS = {"<", "<=", ">", ">="}
 _PROCESS_OPS = {"=", "!="}
 _PROCESS_FIELDS = {"state", "last_action"}
@@ -261,6 +261,15 @@ def _parse_predicate(
                 f"неизвестный класс {class_id!r}"
             )
         return Predicate(id=predicate_id, op=op, class_id=class_id)
+
+    if op == "links_empty":
+        link = raw.get("link")
+        if not isinstance(link, str) or not link:
+            raise ConfigError(
+                f"Шаблон {template_id!r}, предикат {predicate_id!r}: "
+                "для оператора links_empty нужно указать link"
+            )
+        return Predicate(id=predicate_id, op=op, link=link)
 
     param = raw.get("param")
     if not isinstance(param, str) or not param:

@@ -1,0 +1,59 @@
+# Демонстрация функционала 3-1-2 на объектах:
+#   order-interactive (standard_order)  <--связь customer-->  company-main (customer_company)
+# Роли: ivanov (sales_manager), petrov (composition_department),
+#        sidorov (pricing_department, finance_department),
+#        kuznetsov (logistics_department), smirnov (execution_manager),
+#        nikolaev (customer_checker).
+#
+# Запуск:
+#   .\.venv\Scripts\python.exe -m app --config config\purchase_order.yaml ^
+#       --journal var\interaction_demo.jsonl --script commands\interaction_demo.txt
+#
+# Журнал: после прогона откройте var\interaction_demo.jsonl — там отдельные
+# записи команд и событий (type=event) с полем caused_by.
+
+# === Сценарий 3: отказ исходного действия -> событие НЕ порождается ===
+# В состоянии checking действие revise недоступно, событий быть не должно.
+start nikolaev company-main
+action nikolaev company-main revise
+
+# === Сценарий 4: отказ доставки незапущенному получателю ===
+# approve -> verified; revise -> checking и событие customer_changed,
+# но order-interactive ещё не запущен: доставка отклоняется (process_not_started),
+# а источник успешно переходит verified -> checking.
+action nikolaev company-main approve
+action nikolaev company-main revise
+
+# === Сценарий 2 и 5: событие меняет получателя; трассировка по журналу ===
+# Запускаем заказ, доводим до composition_approval.
+start ivanov order-interactive
+action ivanov order-interactive submit
+# Заказчик подтверждает и назначает повторную проверку:
+# событие customer_changed автоматически вернёт заказ в registration.
+# В журнале событие имеет source=company-main, target=order-interactive
+# и caused_by = command_id команды revise.
+action nikolaev company-main approve
+action nikolaev company-main revise
+
+# === Сценарий 1: условие по связанному процессу, отказ -> успех ===
+# Снова ведём заказ по согласованиям до execution_decision.
+action ivanov order-interactive submit
+action petrov order-interactive approve
+action sidorov order-interactive approve
+action kuznetsov order-interactive approve
+action sidorov order-interactive approve
+
+# Заказчик в checking, last_action=revise -> customer_verified/customer_approved
+# ложны, команда отклоняется, состояние не меняется.
+action smirnov order-interactive execute
+
+# Заказчик подтверждён: state=verified, last_action=approve.
+action nikolaev company-main approve
+# Пользователь повторяет команду -> условие выполнено, переход в execution.
+action smirnov order-interactive execute
+action smirnov order-interactive complete
+
+# === Бонус: отказ доставки в завершённый процесс ===
+# Заказ завершён -> revise порождает событие, получатель отклонит его
+# с причиной process_finished; источник при этом перейдёт verified -> checking.
+action nikolaev company-main revise

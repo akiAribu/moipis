@@ -39,11 +39,11 @@ action kuznetsov order-interactive approve
 action sidorov order-interactive approve
 
 # Заказчик в checking, last_action=revise → условие ложно.
-action smirnov order-interactive submit_with_customer_check
+action smirnov order-interactive execute
 
 # Заказчик подтверждает; повтор команды проходит.
 action nikolaev company-main approve
-action smirnov order-interactive submit_with_customer_check
+action smirnov order-interactive execute
 action smirnov order-interactive complete
 
 # --- Сценарий 5. Отказ доставки в завершённый процесс ---
