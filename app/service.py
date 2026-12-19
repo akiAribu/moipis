@@ -27,6 +27,7 @@ class ProcessService:
     def __init__(self, engine: ProcessEngine, log: AuditLog) -> None:
         self.engine = engine
         self.log = log
+        self.last_events: list[EventResult] = []
 
     def handle(
         self,
@@ -34,6 +35,7 @@ class ProcessService:
         raw: str | None = None,
         command_id: str | None = None,
     ) -> CommandResult:
+        self.last_events = []
         if command_id is None:
             command_id = _new_command_id()
 
@@ -93,8 +95,10 @@ class ProcessService:
             )
 
         self._write(command, result, raw, command_id=command_id)
+        self.last_events = []
         for event_result in self.engine.drain_events():
             self._write_event(event_result)
+            self.last_events.append(event_result)
         return result
 
     def handle_line(

@@ -33,6 +33,7 @@ class Runtime:
     engine: ProcessEngine
     service: ProcessService
     log: AuditLog
+    config_path: Path | None = None
 
 
 def read_config(path: str | Path) -> dict[str, Any]:
@@ -52,7 +53,11 @@ def read_config(path: str | Path) -> dict[str, Any]:
     return data
 
 
-def build_runtime(config: dict[str, Any], log: AuditLog) -> Runtime:
+def build_runtime(
+    config: dict[str, Any],
+    log: AuditLog,
+    config_path: Path | None = None,
+) -> Runtime:
     if not isinstance(config, dict):
         raise ConfigError("Конфигурация должна быть объектом")
 
@@ -88,13 +93,71 @@ def build_runtime(config: dict[str, Any], log: AuditLog) -> Runtime:
         engine=engine,
         service=service,
         log=log,
+        config_path=config_path,
     )
 
 
 def load_runtime(path: str | Path, log: AuditLog) -> Runtime:
-    return build_runtime(read_config(path), log)
+    return build_runtime(read_config(path), log, config_path=Path(path))
 
 
+# --------------------------------------------------------------- persist
+def persist_users(config_path: Path | None, users: dict[str, User]) -> None:
+    """Перезаписывает раздел ``users`` в YAML-конфигурации.
+
+    При наличии ``ruamel.yaml`` сохраняются комментарии и оформление.
+    Иначе используется PyYAML: работоспособность не страдает, но
+    комментарии внутри ``users`` будут потеряны.
+
+    Вызывается из GUI после регистрации пользователя.
+    """
+    if config_path is None:
+        raise ConfigError("Неизвестен путь к конфигурации")
+
+    serialized = _serialize_users(users)
+
+    try:
+        from ruamel.yaml import YAML  # type: ignore[import-not-found]
+    except ImportError:
+        _persist_with_pyyaml(config_path, serialized)
+        return
+
+    ruamel_yaml = YAML()
+    ruamel_yaml.preserve_quotes = True
+    ruamel_yaml.width = 4096
+    ruamel_yaml.indent(mapping=2, sequence=4, offset=2)
+
+    with config_path.open("r", encoding="utf-8") as f:
+        data = ruamel_yaml.load(f) or {}
+    data["users"] = serialized
+    with config_path.open("w", encoding="utf-8") as f:
+        ruamel_yaml.dump(data, f)
+
+
+def _serialize_users(users: dict[str, User]) -> list[dict[str, Any]]:
+    result: list[dict[str, Any]] = []
+    for uid, user in users.items():
+        item: dict[str, Any] = {"id": uid}
+        if user.name and user.name != uid:
+            item["name"] = user.name
+        if user.roles:
+            item["roles"] = list(user.roles)
+        result.append(item)
+    return result
+
+
+def _persist_with_pyyaml(
+    config_path: Path,
+    serialized: list[dict[str, Any]],
+) -> None:
+    with config_path.open("r", encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+    data["users"] = serialized
+    with config_path.open("w", encoding="utf-8") as f:
+        yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
+
+
+# --------------------------------------------------------------- parsers
 def _parse_roles(raw: Any) -> dict[str, str]:
     if raw is None:
         return {}

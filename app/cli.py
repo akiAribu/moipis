@@ -51,6 +51,11 @@ def main(argv: list[str] | None = None) -> int:
         default="auto",
         help="формат команд в файле или консоли (по умолчанию auto)",
     )
+    parser.add_argument(
+        "--gui",
+        action="store_true",
+        help="запустить графический интерфейс (Tkinter) вместо консоли",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -62,10 +67,23 @@ def main(argv: list[str] | None = None) -> int:
     log = JsonLinesLog(args.journal)
     try:
         try:
-            runtime = build_runtime(config, log)
+            runtime = build_runtime(
+                config, log, config_path=Path(args.config)
+            )
         except ConfigError as exc:
             print(f"Ошибка конфигурации: {exc}", file=sys.stderr)
             return 2
+
+        if args.gui:
+            try:
+                from .gui import start_gui
+            except ImportError as exc:
+                print(
+                    f"Графический интерфейс недоступен: {exc}",
+                    file=sys.stderr,
+                )
+                return 2
+            return start_gui(runtime, Path(args.config))
 
         print_summary(runtime)
         if args.script:

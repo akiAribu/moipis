@@ -30,30 +30,60 @@ roles:
 users:
   - id: ivanov
     name: Иван Иванов
-    roles: [sales_manager]
+    roles:
+      - sales_manager
   - id: petrov
     name: Пётр Петров
-    roles: [composition_department]
+    roles:
+      - composition_department
   - id: sidorov
     name: Сергей Сидоров
-    roles: [pricing_department, finance_department]
+    roles:
+      - pricing_department
+      - finance_department
   - id: kuznetsov
     name: Кузьма Кузнецов
-    roles: [logistics_department]
+    roles:
+      - logistics_department
   - id: smirnov
     name: Семён Смирнов
-    roles: [execution_manager]
+    roles:
+      - execution_manager
   - id: volkov
     name: Виктор Волков
-    roles: [reviewer]
+    roles:
+      - reviewer
   - id: orlov
     name: Олег Орлов
-    roles: [observer]
-  # --- Новое в 3-1-2 ---
+    roles:
+      - observer
   - id: nikolaev
     name: Николай Николаев
-    roles: [customer_checker]
-
+    roles:
+      - customer_checker
+  - id: '1234'
+    name: VladislavBorisov
+    roles:
+      - sales_manager
+      - composition_department
+      - pricing_department
+      - logistics_department
+      - finance_department
+      - reviewer
+      - execution_manager
+      - observer
+      - customer_checker
+  - id: BORN
+    roles:
+      - sales_manager
+      - composition_department
+      - pricing_department
+      - logistics_department
+      - finance_department
+      - reviewer
+      - execution_manager
+      - observer
+      - customer_checker
 classes:
   - id: purchase_order
     title: Заказ на поставку
@@ -215,7 +245,7 @@ objects:
   - id: order-null-priority
     class: standard_order
     values:
-      priority: null
+      priority:
       total_amount: 100000
       delivery_days: 10
       payment_terms: prepayment
@@ -236,7 +266,7 @@ objects:
       total_amount: 100000
       delivery_days: 10
       payment_terms: prepayment
-      items: null
+      items:
 
   # --- Новое в 3-1-2: демонстрация взаимодействующих процессов ---
   - id: company-main
