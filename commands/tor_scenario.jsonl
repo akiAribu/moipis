@@ -1,0 +1,51 @@
+{"type": "start", "user": "ivanov",   "object": "vent-01"}
+{"type": "start", "user": "kozlov",   "object": "sensor-101"}
+{"type": "start", "user": "kozlov",   "object": "sensor-102"}
+{"type": "start", "user": "kozlov",   "object": "valve-501"}
+{"type": "start", "user": "ivanov",   "object": "vent-02"}
+{"type": "start", "user": "kozlov",   "object": "sensor-201"}
+{"type": "start", "user": "kozlov",   "object": "sensor-202"}
+{"type": "start", "user": "kozlov",   "object": "valve-502"}
+{"type": "start", "user": "ivanov",   "object": "vent-03"}
+{"type": "start", "user": "kozlov",   "object": "sensor-301"}
+{"type": "start", "user": "kozlov",   "object": "valve-503"}
+
+{"type": "action", "user": "ivanov", "object": "vent-01", "action": "begin_maintenance", "meta": {"planned_date": "2024-03-15", "work_type": "плановый ТОиР"}}
+{"type": "action", "user": "kozlov", "object": "sensor-101", "action": "confirm_calibration", "meta": {"o2_reading": 95}}
+{"type": "action", "user": "kozlov", "object": "sensor-102", "action": "confirm_calibration", "meta": {"o2_reading": 93}}
+{"type": "action", "user": "kozlov", "object": "valve-501",  "action": "bench_test",  "meta": {"opening_pressure": 40}}
+{"type": "action", "user": "ivanov", "object": "vent-01", "action": "sign_work", "meta": {"tidal_volume_check": 550, "circuit_pressure": 25}}
+{"type": "action", "user": "petrov", "object": "vent-01", "action": "sign_by_inspector"}
+{"type": "action", "user": "sidorov","object": "vent-01", "action": "approve_launch", "meta": {"launch_date": "2024-03-15"}}
+
+{"type": "action", "user": "ivanov", "object": "vent-02", "action": "begin_maintenance", "meta": {"planned_date": "2024-06-20", "work_type": "плановый ТОиР"}}
+{"type": "action", "user": "kozlov", "object": "sensor-201", "action": "confirm_calibration", "meta": {"o2_reading": 96}}
+{"type": "action", "user": "kozlov", "object": "sensor-202", "action": "confirm_calibration", "meta": {"o2_reading": 94}}
+{"type": "action", "user": "kozlov", "object": "valve-502",  "action": "bench_test",  "meta": {"opening_pressure": 42}}
+{"type": "action", "user": "ivanov", "object": "vent-02", "action": "sign_work", "meta": {"tidal_volume_check": 600, "circuit_pressure": 30}}
+{"type": "action", "user": "petrov", "object": "vent-02", "action": "sign_by_inspector"}
+{"type": "action", "user": "sidorov","object": "vent-02", "action": "approve_launch", "meta": {"launch_date": "2024-06-20"}}
+
+{"type": "action", "user": "ivanov", "object": "vent-03", "action": "begin_maintenance", "meta": {"planned_date": "2024-09-15", "work_type": "плановый ТОиР"}}
+{"type": "action", "user": "kozlov", "object": "sensor-301", "action": "confirm_calibration", "meta": {"o2_reading": 92}}
+{"type": "action", "user": "kozlov", "object": "valve-503",  "action": "bench_test",  "meta": {"opening_pressure": 38}}
+{"type": "action", "user": "ivanov", "object": "vent-03", "action": "sign_work", "meta": {"tidal_volume_check": 450, "circuit_pressure": 20}}
+{"type": "action", "user": "petrov", "object": "vent-03", "action": "sign_by_inspector"}
+{"type": "action", "user": "sidorov","object": "vent-03", "action": "approve_launch", "meta": {"launch_date": "2024-09-15"}}
+
+{"type": "action", "user": "kozlov", "object": "sensor-102", "action": "report_fault", "meta": {"remark": "Показания кислорода 15% (норма >= 21%)"}}
+
+{"type": "action", "user": "kozlov", "object": "sensor-102", "action": "take_for_calibration"}
+{"type": "action", "user": "kozlov", "object": "sensor-102", "action": "confirm_calibration", "meta": {"o2_reading": 15}}
+{"type": "action", "user": "kozlov", "object": "sensor-102", "action": "confirm_calibration", "meta": {"o2_reading": 96}}
+{"type": "action", "user": "ivanov", "object": "vent-01", "action": "sign_work", "meta": {"tidal_volume_check": 600, "circuit_pressure": 25, "remark": "Датчик ДК-102 отрегулирован, показания 15% -> 96%"}}
+{"type": "action", "user": "petrov", "object": "vent-01", "action": "sign_by_inspector"}
+{"type": "action", "user": "sidorov","object": "vent-01", "action": "approve_launch", "meta": {"launch_date": "2024-12-10"}}
+
+{"type": "action", "user": "ivanov", "object": "vent-01", "action": "begin_maintenance", "meta": {"planned_date": "2024-12-20", "work_type": "повторный ТОиР после устранения дефекта"}}
+{"type": "action", "user": "kozlov", "object": "sensor-101", "action": "confirm_calibration", "meta": {"o2_reading": 94}}
+{"type": "action", "user": "kozlov", "object": "sensor-102", "action": "confirm_calibration", "meta": {"o2_reading": 96}}
+{"type": "action", "user": "kozlov", "object": "valve-501",  "action": "bench_test",  "meta": {"opening_pressure": 41}}
+{"type": "action", "user": "ivanov", "object": "vent-01", "action": "sign_work", "meta": {"tidal_volume_check": 580, "circuit_pressure": 24}}
+{"type": "action", "user": "petrov", "object": "vent-01", "action": "sign_by_inspector"}
+{"type": "action", "user": "sidorov","object": "vent-01", "action": "approve_launch", "meta": {"launch_date": "2024-12-20"}}

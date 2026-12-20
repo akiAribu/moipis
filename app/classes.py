@@ -12,12 +12,6 @@ _NUMERIC_PARAM_TYPES = {"integer", "decimal"}
 
 
 class ClassRegistry:
-    """Хранит описания классов и вычисляет действующие параметры.
-
-    Поддерживается не более одного родителя. Параметр подкласса с тем же
-    ID полностью заменяет описание родителя, но должен сохранять тип.
-    """
-
     def __init__(self, raw_classes: list[dict[str, Any]] | None):
         if raw_classes is None:
             raw_classes = []
@@ -38,8 +32,6 @@ class ClassRegistry:
         self._effective: dict[str, dict[str, ParamDef]] = {}
         self._visiting: set[str] = set()
 
-        # Проверяем все классы сразу, чтобы ошибки наследования и составов
-        # обнаруживались при загрузке, а не при первом обращении.
         for class_id in self._raw:
             self.effective_params(class_id)
 
@@ -53,7 +45,6 @@ class ClassRegistry:
             raise ConfigError(f"Неизвестный класс {class_id!r}") from exc
 
     def effective_params(self, class_id: str) -> dict[str, ParamDef]:
-        """Возвращает параметры класса с учётом наследования."""
         if class_id in self._effective:
             return self._effective[class_id]
         if class_id not in self._raw:
@@ -93,7 +84,6 @@ class ClassRegistry:
         return self.effective_params(class_id).get(param_id)
 
     def is_subclass(self, class_id: str, ancestor_id: str) -> bool:
-        """Проверяет, что class_id совпадает с ancestor_id или наследует его."""
         current: str | None = class_id
         seen: set[str] = set()
         while current is not None:
@@ -157,6 +147,12 @@ class ClassRegistry:
                     f"Класс {class_id!r}, параметр {param_id!r}: "
                     "quantity_min больше quantity_max"
                 )
+            # Новое в 3.2: строгая композиция
+            strict = raw.get("strict", False)
+            if not isinstance(strict, bool):
+                raise ConfigError(
+                    f"Класс {class_id!r}, параметр {param_id!r}: strict должен быть bool"
+                )
             return ParamDef(
                 id=param_id,
                 title=title,
@@ -164,6 +160,7 @@ class ClassRegistry:
                 ref_class=ref_class,
                 quantity_min=quantity_min,
                 quantity_max=quantity_max,
+                strict=strict,
             )
 
         default = raw["default"] if "default" in raw else UNSET

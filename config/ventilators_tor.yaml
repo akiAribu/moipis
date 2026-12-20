@@ -1,0 +1,297 @@
+roles:
+  - id: engineer
+    title: Инженер / слесарь по ТО
+  - id: metrologist
+    title: Специалист КИПиА
+  - id: inspector
+    title: Проверяющий
+  - id: manager
+    title: Руководитель (лицо, разрешающее пуск)
+
+users:
+  - {id: ivanov,  name: "Иванов И.И.",  roles: [engineer]}
+  - {id: kozlov,  name: "Козлов К.К.",  roles: [metrologist]}
+  - {id: petrov,  name: "Петров П.П.",  roles: [inspector]}
+  - {id: sidorov, name: "Сидоров С.С.", roles: [manager]}
+
+classes:
+  - id: ventilator
+    title: Аппарат ИВЛ (базовый класс)
+    params:
+      - {id: model, title: Модель, type: string}
+      - {id: serial, title: Заводской номер, type: string}
+      - {id: location, title: Место установки, type: string}
+      - {id: tidal_volume_check, title: "Дыхательный объём, мл", type: decimal, min: 400, max: 800}
+      - {id: circuit_pressure, title: "Давление в контуре, см.вод.ст.", type: decimal, min: 15, max: 40}
+      - {id: o2_sensors, title: "Датчики кислорода", type: composition, class: o2_sensor, quantity_min: 1, quantity_max: 2, strict: true}
+      - {id: safety_valves, title: "Предохранительные клапаны", type: composition, class: safety_valve, quantity_min: 1, quantity_max: 1, strict: true}
+
+  - id: ventilator_stationary
+    title: Стационарный аппарат ИВЛ
+    parent: ventilator
+    params:
+      - {id: tidal_volume_check, title: "Дыхательный объём, мл", type: decimal, min: 400, max: 800}
+      - {id: circuit_pressure, title: "Давление в контуре, см.вод.ст.", type: decimal, min: 15, max: 40}
+
+  - id: ventilator_portable
+    title: Портативный аппарат ИВЛ
+    parent: ventilator
+    params:
+      - {id: tidal_volume_check, title: "Дыхательный объём, мл", type: decimal, min: 300, max: 700}
+      - {id: circuit_pressure, title: "Давление в контуре, см.вод.ст.", type: decimal, min: 10, max: 35}
+
+  - id: o2_sensor
+    title: Датчик кислорода
+    params:
+      - {id: model, type: string}
+      - {id: serial, type: string}
+      - {id: o2_reading, title: "Показания кислорода, %", type: decimal, min: 21, max: 100}
+
+  - id: safety_valve
+    title: Предохранительный клапан
+    params:
+      - {id: model, type: string}
+      - {id: serial, type: string}
+      - {id: opening_pressure, title: "Давление открытия, см.вод.ст.", type: decimal, min: 30, max: 50}
+
+objects:
+  - id: vent-01
+    class: ventilator_stationary
+    values:
+      model: "Puritan Bennett 980"
+      serial: "SN-2024-001"
+      location: "ОРИТ-1"
+      tidal_volume_check: 550
+      circuit_pressure: 25
+      o2_sensors: [sensor-101, sensor-102]
+      safety_valves: [valve-501]
+  - id: sensor-101
+    class: o2_sensor
+    values: {model: "O2-S", serial: "S-101", o2_reading: 95}
+    links: {installed_on: [vent-01]}
+  - id: sensor-102
+    class: o2_sensor
+    values: {model: "O2-S", serial: "S-102", o2_reading: 93}
+    links: {installed_on: [vent-01]}
+  - id: valve-501
+    class: safety_valve
+    values: {model: "SV-50", serial: "V-501", opening_pressure: 40}
+    links: {installed_on: [vent-01]}
+
+  - id: vent-02
+    class: ventilator_stationary
+    values:
+      model: "Puritan Bennett 980"
+      serial: "SN-2024-002"
+      location: "ОРИТ-2"
+      tidal_volume_check: 600
+      circuit_pressure: 30
+      o2_sensors: [sensor-201, sensor-202]
+      safety_valves: [valve-502]
+  - id: sensor-201
+    class: o2_sensor
+    values: {model: "O2-S", serial: "S-201", o2_reading: 96}
+    links: {installed_on: [vent-02]}
+  - id: sensor-202
+    class: o2_sensor
+    values: {model: "O2-S", serial: "S-202", o2_reading: 94}
+    links: {installed_on: [vent-02]}
+  - id: valve-502
+    class: safety_valve
+    values: {model: "SV-50", serial: "V-502", opening_pressure: 42}
+    links: {installed_on: [vent-02]}
+
+  - id: vent-03
+    class: ventilator_portable
+    values:
+      model: "Hamilton C1"
+      serial: "SN-2024-003"
+      location: "Приёмное отделение"
+      tidal_volume_check: 450
+      circuit_pressure: 20
+      o2_sensors: [sensor-301]
+      safety_valves: [valve-503]
+  - id: sensor-301
+    class: o2_sensor
+    values: {model: "O2-P", serial: "S-301", o2_reading: 92}
+    links: {installed_on: [vent-03]}
+  - id: valve-503
+    class: safety_valve
+    values: {model: "SV-40", serial: "V-503", opening_pressure: 38}
+    links: {installed_on: [vent-03]}
+
+processes:
+  - id: ventilator_maintenance
+    title: Эксплуатация и ТОиР аппарата ИВЛ
+    class: ventilator
+    create_roles: [engineer, manager]
+
+    actions:
+      - {id: begin_maintenance,  title: "Начать плановый ТОиР"}
+      - {id: decommission,       title: "Вывести из эксплуатации"}
+      - {id: sign_work,          title: "Подписать выполнение работ"}
+      - {id: return_for_rework,  title: "Вернуть на доработку"}
+      - {id: sign_by_inspector,  title: "Принять работу (проверяющий)"}
+      - {id: approve_launch,     title: "Разрешить пуск"}
+
+    predicates:
+      - {id: tidal_in_range,      param: tidal_volume_check, op: in_range}
+      - {id: pressure_in_range,   param: circuit_pressure,   op: in_range}
+      - {id: sensors_serviceable, process: o2_sensors,    field: state,       op: "=", value: serviceable,         aggregate: all}
+      - {id: sensors_calibrated,  process: o2_sensors,    field: last_action, op: "=", value: confirm_calibration, aggregate: all}
+      - {id: valves_serviceable,  process: safety_valves, field: state,       op: "=", value: serviceable,         aggregate: all}
+      - {id: valves_tested,       process: safety_valves, field: last_action, op: "=", value: bench_test,         aggregate: all}
+
+    states:
+      - {id: operating,       title: "В эксплуатации",              initial: true, roles: [engineer, manager]}
+      - {id: maintenance,     title: "ТОиР и устранение дефектов",  roles: [engineer]}
+      - {id: inspection,      title: "Проверка оборудования",       roles: [inspector]}
+      - {id: awaiting_launch, title: "Ожидание разрешения на пуск", roles: [manager]}
+      - {id: decommissioned,  title: "Выведен из эксплуатации",     final: true}
+
+    transitions:
+      - from: operating
+        action: begin_maintenance
+        to: maintenance
+        roles: [engineer]
+        emit:
+          - {event: begin_maintenance, to: o2_sensors}
+          - {event: begin_maintenance, to: safety_valves}
+
+      - from: operating
+        action: decommission
+        to: decommissioned
+        roles: [manager]
+
+      - from: maintenance
+        action: sign_work
+        to: inspection
+        set_values:
+          - {param: tidal_volume_check, from_meta: tidal_volume_check}
+          - {param: circuit_pressure,   from_meta: circuit_pressure}
+
+      - from: inspection
+        action: return_for_rework
+        to: maintenance
+        roles: [inspector]
+        emit:
+          - {event: return_for_revision, to: safety_valves}
+
+      - from: inspection
+        action: sign_by_inspector
+        to: awaiting_launch
+        roles: [inspector]
+        condition:
+          - [tidal_in_range, pressure_in_range, sensors_serviceable, sensors_calibrated, valves_serviceable, valves_tested]
+
+      - from: awaiting_launch
+        action: approve_launch
+        to: operating
+        roles: [manager]
+
+      - from: operating
+        on_event: node_fault
+        source: [o2_sensors, safety_valves]
+        to: maintenance
+      - from: inspection
+        on_event: node_fault
+        source: [o2_sensors, safety_valves]
+        to: maintenance
+      - from: awaiting_launch
+        on_event: node_fault
+        source: [o2_sensors, safety_valves]
+        to: maintenance
+
+  - id: o2_sensor_service
+    title: Эксплуатация и поверка датчика кислорода
+    class: o2_sensor
+    create_roles: [metrologist]
+
+    actions:
+      - {id: report_fault,         title: "Зафиксировать сбой"}
+      - {id: take_for_calibration, title: "Взять на поверку"}
+      - {id: confirm_calibration,  title: "Подтвердить поверку"}
+
+    predicates:
+      - {id: o2_reading_ok, param: o2_reading, op: in_range}
+
+    states:
+      - {id: serviceable, title: "Датчик исправен", initial: true, roles: [metrologist]}
+      - {id: fault,       title: "Неисправен (сбой)",              roles: [metrologist]}
+      - {id: calibration, title: "Поверка датчика",                roles: [metrologist]}
+
+    transitions:
+      - from: serviceable
+        action: report_fault
+        to: fault
+        emit:
+          - {event: node_fault, to: installed_on}
+
+      - from: fault
+        action: take_for_calibration
+        to: calibration
+
+      - from: calibration
+        action: confirm_calibration
+        to: serviceable
+        condition:
+          - [o2_reading_ok]
+        set_values:
+          - {param: o2_reading, from_meta: o2_reading}
+
+      - from: serviceable
+        on_event: begin_maintenance
+        source: installed_on
+        to: calibration
+
+  - id: safety_valve_service
+    title: Эксплуатация и ревизия предохранительного клапана
+    class: safety_valve
+    create_roles: [metrologist]
+
+    actions:
+      - {id: report_fault,        title: "Зафиксировать сбой"}
+      - {id: take_for_bench_test, title: "Взять в ревизию"}
+      - {id: bench_test,          title: "Стендовое испытание"}
+      - {id: visual_inspection,   title: "Внешний осмотр"}
+
+    predicates:
+      - {id: opening_pressure_ok, param: opening_pressure, op: in_range}
+
+    states:
+      - {id: serviceable, title: "Клапан исправен",                initial: true, roles: [metrologist]}
+      - {id: fault,       title: "Неисправен (сбой)",              roles: [metrologist]}
+      - {id: bench_test,  title: "Ревизия и настройка на стенде",  roles: [metrologist]}
+
+    transitions:
+      - from: serviceable
+        action: report_fault
+        to: fault
+        emit:
+          - {event: node_fault, to: installed_on}
+
+      - from: fault
+        action: take_for_bench_test
+        to: bench_test
+
+      - from: bench_test
+        action: bench_test
+        to: serviceable
+        condition:
+          - [opening_pressure_ok]
+        set_values:
+          - {param: opening_pressure, from_meta: opening_pressure}
+
+      - from: bench_test
+        action: visual_inspection
+        to: serviceable
+
+      - from: serviceable
+        on_event: begin_maintenance
+        source: installed_on
+        to: bench_test
+
+      - from: serviceable
+        on_event: return_for_revision
+        source: installed_on
+        to: bench_test

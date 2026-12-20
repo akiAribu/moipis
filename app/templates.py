@@ -7,7 +7,7 @@ from typing import Any
 from .classes import ClassRegistry
 from .errors import ConfigError
 from .expressions import Expression, compile_condition
-from .models import EmitDef, ProcessTemplate, StateDef, TransitionDef
+from .models import EmitDef, ProcessTemplate, SetValue, StateDef, TransitionDef, UNSET
 from .predicates import AggregateRegistry, Predicate
 
 _ALLOWED_OPS = {"filled", "=", "!=", "<", "<=", ">", ">=", "in_range", "class", "links_empty"}
@@ -17,9 +17,13 @@ _PROCESS_FIELDS = {"state", "last_action"}
 
 
 class TemplateCatalog:
-    """Хранит шаблоны и находит их по точному классу объекта."""
+    """Хранит шаблоны и находит их по классу с учётом наследования (новое в 3.2)."""
 
-    def __init__(self, templates: list[ProcessTemplate]):
+    def __init__(
+        self,
+        templates: list[ProcessTemplate],
+        registry: ClassRegistry,
+    ):
         self._by_class: dict[str, ProcessTemplate] = {}
         for template in templates:
             if template.class_id in self._by_class:
@@ -27,9 +31,24 @@ class TemplateCatalog:
                     f"Для класса {template.class_id!r} описано более одного шаблона"
                 )
             self._by_class[template.class_id] = template
+        self._registry = registry
 
     def for_class(self, class_id: str) -> ProcessTemplate | None:
-        return self._by_class.get(class_id)
+        current: str | None = class_id
+        seen: set[str] = set()
+        while current is not None:
+            if current in self._by_class:
+                return self._by_class[current]
+            if current in seen:
+                return None
+            seen.add(current)
+            try:
+                raw = self._registry.raw(current)
+            except ConfigError:
+                return None
+            parent = raw.get("parent")
+            current = parent if isinstance(parent, str) else None
+        return None
 
     def all(self) -> tuple[ProcessTemplate, ...]:
         return tuple(self._by_class.values())
@@ -49,7 +68,7 @@ def load_templates(
     templates: list[ProcessTemplate] = []
     for raw in raw_processes:
         templates.append(_load_template(raw, registry, aggregates, role_ids))
-    return TemplateCatalog(templates)
+    return TemplateCatalog(templates, registry)
 
 
 def _load_template(
@@ -86,7 +105,8 @@ def _load_template(
         template_id, raw.get("predicates"), class_id, registry, aggregates
     )
     transitions = _parse_transitions(
-        template_id, raw.get("transitions"), actions, states, predicates
+        template_id, raw.get("transitions"), actions, states, predicates,
+        registry, class_id, role_ids,  # новое в 3.2
     )
 
     by_key: dict[tuple[str, str], list[TransitionDef]] = {}
@@ -147,15 +167,12 @@ def _parse_actions(template_id: str, raw: Any) -> dict[str, str]:
 
 
 def _parse_states(
-    template_id: str,
-    raw: Any,
-    role_ids: set[str],
+    template_id: str, raw: Any, role_ids: set[str]
 ) -> tuple[dict[str, StateDef], str]:
     if not isinstance(raw, list) or not raw:
         raise ConfigError(
             f"Шаблон {template_id!r}: states должен быть непустым списком"
         )
-
     states: dict[str, StateDef] = {}
     initial: list[str] = []
     for item in raw:
@@ -171,8 +188,7 @@ def _parse_states(
         is_initial = bool(item.get("initial", False))
         is_final = bool(item.get("final", False))
         roles = _parse_roles(
-            item.get("roles"),
-            role_ids,
+            item.get("roles"), role_ids,
             f"Шаблон {template_id!r}, состояние {state_id!r}",
         )
         state = StateDef(
@@ -185,33 +201,25 @@ def _parse_states(
         states[state_id] = state
         if is_initial:
             initial.append(state_id)
-
     if len(initial) != 1:
         raise ConfigError(
             f"Шаблон {template_id!r}: должно быть ровно одно начальное состояние, "
             f"найдено {len(initial)}"
         )
-
     return states, initial[0]
 
 
 def _parse_predicates(
-    template_id: str,
-    raw: Any,
-    template_class: str,
-    registry: ClassRegistry,
-    aggregates: AggregateRegistry,
+    template_id: str, raw: Any, template_class: str,
+    registry: ClassRegistry, aggregates: AggregateRegistry,
 ) -> dict[str, Predicate]:
     if raw is None:
         return {}
     if not isinstance(raw, list):
         raise ConfigError(f"Шаблон {template_id!r}: predicates должен быть списком")
-
     predicates: dict[str, Predicate] = {}
     for item in raw:
-        predicate = _parse_predicate(
-            template_id, item, template_class, registry, aggregates
-        )
+        predicate = _parse_predicate(template_id, item, template_class, registry, aggregates)
         if predicate.id in predicates:
             raise ConfigError(
                 f"Шаблон {template_id!r}: предикат {predicate.id!r} описан дважды"
@@ -221,11 +229,8 @@ def _parse_predicates(
 
 
 def _parse_predicate(
-    template_id: str,
-    raw: Any,
-    template_class: str,
-    registry: ClassRegistry,
-    aggregates: AggregateRegistry,
+    template_id: str, raw: Any, template_class: str,
+    registry: ClassRegistry, aggregates: AggregateRegistry,
 ) -> Predicate:
     if not isinstance(raw, dict):
         raise ConfigError(f"Шаблон {template_id!r}: предикат должен быть объектом")
@@ -274,8 +279,7 @@ def _parse_predicate(
     param = raw.get("param")
     if not isinstance(param, str) or not param:
         raise ConfigError(
-            f"Шаблон {template_id!r}, предикат {predicate_id!r}: "
-            "не указан param"
+            f"Шаблон {template_id!r}, предикат {predicate_id!r}: не указан param"
         )
 
     aggregate_name: str | None = None
@@ -321,20 +325,10 @@ def _parse_predicate(
                 f"Шаблон {template_id!r}, предикат {predicate_id!r}: "
                 "in_range применим к числу или составу"
             )
-        return Predicate(
-            id=predicate_id,
-            op=op,
-            param=param,
-            aggregate=aggregate_name,
-        )
+        return Predicate(id=predicate_id, op=op, param=param, aggregate=aggregate_name)
 
     if op == "filled":
-        return Predicate(
-            id=predicate_id,
-            op=op,
-            param=param,
-            aggregate=aggregate_name,
-        )
+        return Predicate(id=predicate_id, op=op, param=param, aggregate=aggregate_name)
 
     if "value" not in raw:
         raise ConfigError(
@@ -348,19 +342,12 @@ def _parse_predicate(
             f"для оператора {op!r} value должно быть числом"
         )
     return Predicate(
-        id=predicate_id,
-        op=op,
-        param=param,
-        value=value,
-        aggregate=aggregate_name,
+        id=predicate_id, op=op, param=param, value=value, aggregate=aggregate_name
     )
 
 
 def _parse_process_predicate(
-    template_id: str,
-    raw: Any,
-    predicate_id: str,
-    aggregates: AggregateRegistry,
+    template_id: str, raw: Any, predicate_id: str, aggregates: AggregateRegistry
 ) -> Predicate:
     process_link = raw.get("process")
     if not isinstance(process_link, str) or not process_link:
@@ -399,11 +386,8 @@ def _parse_process_predicate(
         )
     aggregates.get(aggregate_name)
     return Predicate(
-        id=predicate_id,
-        op=op,
-        process_link=process_link,
-        field=field,
-        value=value,
+        id=predicate_id, op=op,
+        process_link=process_link, field=field, value=value,
         aggregate=aggregate_name,
     )
 
@@ -422,9 +406,7 @@ def _parse_emits(template_id: str, raw: Any) -> tuple[EmitDef, ...]:
         event_name = item.get("event")
         link = item.get("to")
         if not isinstance(event_name, str) or not event_name:
-            raise ConfigError(
-                f"Шаблон {template_id!r}: в emit нужно указать event"
-            )
+            raise ConfigError(f"Шаблон {template_id!r}: в emit нужно указать event")
         if not isinstance(link, str) or not link:
             raise ConfigError(
                 f"Шаблон {template_id!r}: в emit нужно указать to (имя связи)"
@@ -433,12 +415,71 @@ def _parse_emits(template_id: str, raw: Any) -> tuple[EmitDef, ...]:
     return tuple(emits)
 
 
+def _parse_source(template_id: str, raw: Any) -> tuple[str, ...]:
+    """Новое в 3.2: source может быть строкой или списком."""
+    if raw is None:
+        return ()
+    if isinstance(raw, str):
+        return (raw,) if raw else ()
+    if isinstance(raw, list):
+        result: list[str] = []
+        for item in raw:
+            if not isinstance(item, str) or not item:
+                raise ConfigError(
+                    f"Шаблон {template_id!r}: source содержит некорректное имя"
+                )
+            result.append(item)
+        return tuple(result)
+    raise ConfigError(
+        f"Шаблон {template_id!r}: source должен быть строкой или списком"
+    )
+
+
+def _parse_set_values(
+    template_id: str, raw: Any, registry: ClassRegistry, template_class: str
+) -> tuple[SetValue, ...]:
+    """Новое в 3.2: обновление параметров объекта при переходе."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise ConfigError(
+            f"Шаблон {template_id!r}: set_values должен быть списком"
+        )
+    result: list[SetValue] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ConfigError(
+                f"Шаблон {template_id!r}: элемент set_values должен быть объектом"
+            )
+        param = item.get("param")
+        if not isinstance(param, str) or not param:
+            raise ConfigError(
+                f"Шаблон {template_id!r}: в set_values нужно указать param"
+            )
+        if registry.param(template_class, param) is None:
+            raise ConfigError(
+                f"Шаблон {template_id!r}: set_values использует неизвестный "
+                f"параметр {param!r} класса {template_class!r}"
+            )
+        from_meta = item.get("from_meta")
+        if from_meta is not None and not isinstance(from_meta, str):
+            raise ConfigError(
+                f"Шаблон {template_id!r}: from_meta должен быть строкой"
+            )
+        if from_meta is None and "value" not in item:
+            raise ConfigError(
+                f"Шаблон {template_id!r}: set_values требует value или from_meta"
+            )
+        value = item["value"] if "value" in item else UNSET
+        result.append(SetValue(param=param, value=value, from_meta=from_meta))
+    return tuple(result)
+
+
 def _parse_transitions(
-    template_id: str,
-    raw: Any,
-    actions: dict[str, str],
-    states: dict[str, StateDef],
+    template_id: str, raw: Any,
+    actions: dict[str, str], states: dict[str, StateDef],
     predicates: dict[str, Predicate],
+    registry: ClassRegistry, template_class: str, role_ids: set[str],
 ) -> list[TransitionDef]:
     if not isinstance(raw, list) or not raw:
         raise ConfigError(
@@ -458,8 +499,7 @@ def _parse_transitions(
             )
         if to_state not in states:
             raise ConfigError(
-                f"Шаблон {template_id!r}: переход в неизвестное состояние "
-                f"{to_state!r}"
+                f"Шаблон {template_id!r}: переход в неизвестное состояние {to_state!r}"
             )
 
         event_name = item.get("on_event")
@@ -476,39 +516,37 @@ def _parse_transitions(
 
         emits = _parse_emits(template_id, item.get("emit"))
         condition: Expression = compile_condition(item.get("condition"), predicates)
+        set_values = _parse_set_values(
+            template_id, item.get("set_values"), registry, template_class
+        )
+        roles = _parse_roles(
+            item.get("roles"), role_ids,
+            f"Шаблон {template_id!r}, переход {from_state}→{to_state}",
+        )
 
         if event_name is not None:
-            source_link = item.get("source")
-            if not isinstance(source_link, str) or not source_link:
+            source_links = _parse_source(template_id, item.get("source"))
+            if not source_links:
                 raise ConfigError(
                     f"Шаблон {template_id!r}: для on_event нужно указать source"
                 )
-            transitions.append(
-                TransitionDef(
-                    from_state=from_state,
-                    action="",
-                    to_state=to_state,
-                    condition=condition,
-                    emits=emits,
-                    event=event_name,
-                    source_link=source_link,
-                )
-            )
+            transitions.append(TransitionDef(
+                from_state=from_state, action="", to_state=to_state,
+                condition=condition, emits=emits,
+                event=event_name, source_links=source_links,
+                set_values=set_values, roles=roles,
+            ))
         else:
             if action_name not in actions:
                 raise ConfigError(
                     f"Шаблон {template_id!r}: переход использует неизвестное действие "
                     f"{action_name!r}"
                 )
-            transitions.append(
-                TransitionDef(
-                    from_state=from_state,
-                    action=action_name,
-                    to_state=to_state,
-                    condition=condition,
-                    emits=emits,
-                )
-            )
+            transitions.append(TransitionDef(
+                from_state=from_state, action=action_name, to_state=to_state,
+                condition=condition, emits=emits,
+                set_values=set_values, roles=roles,
+            ))
     return transitions
 
 

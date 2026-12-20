@@ -13,12 +13,6 @@ def load_objects(
     raw_objects: list[dict[str, Any]] | None,
     registry: ClassRegistry,
 ) -> dict[str, DomainObject]:
-    """Создаёт объекты в памяти и применяет значения по умолчанию.
-
-    Границы min/max и quantity_min/quantity_max при загрузке не проверяются:
-    они нужны только предикатам переходов. Связи (`links`) проверяются
-    на существование целевых объектов.
-    """
     if raw_objects is None:
         raw_objects = []
     if not isinstance(raw_objects, list):
@@ -57,7 +51,6 @@ def load_objects(
             if param_id in raw_values:
                 value = raw_values[param_id]
                 if param.type == "composition":
-                    # Явный null для состава нормализуется в пустой список.
                     if value is None:
                         values[param_id] = []
                     elif not isinstance(value, list):
@@ -86,17 +79,14 @@ def load_objects(
         )
 
     _validate_composition_refs(objects, registry)
+    _validate_strict_composition(objects, registry)  # новое в 3.2
     _validate_links(objects)
     return objects
 
 
 def _validate_scalar(
-    object_id: str,
-    param_id: str,
-    param_type: str,
-    value: Any,
+    object_id: str, param_id: str, param_type: str, value: Any
 ) -> None:
-    """Проверяет, что явное значение соответствует типу параметра."""
     if param_type == "string":
         valid = isinstance(value, str)
         expected = "строкой"
@@ -114,9 +104,7 @@ def _validate_scalar(
         )
 
 
-def _parse_links(
-    object_id: str, raw: Any
-) -> dict[str, tuple[str, ...]]:
+def _parse_links(object_id: str, raw: Any) -> dict[str, tuple[str, ...]]:
     if raw is None:
         return {}
     if not isinstance(raw, dict):
@@ -152,8 +140,7 @@ def _validate_links(objects: dict[str, DomainObject]) -> None:
 
 
 def _validate_composition_refs(
-    objects: dict[str, DomainObject],
-    registry: ClassRegistry,
+    objects: dict[str, DomainObject], registry: ClassRegistry
 ) -> None:
     for obj in objects.values():
         params = registry.effective_params(obj.class_id)
@@ -176,3 +163,48 @@ def _validate_composition_refs(
                         f"{ref_obj.class_id!r} не подходит для состава "
                         f"{param_id!r} (ожидается {param.ref_class!r})"
                     )
+
+
+def _validate_strict_composition(
+    objects: dict[str, DomainObject], registry: ClassRegistry
+) -> None:
+    """Строгая композиция (только для composition-параметров с strict=true).
+
+    - один узел не может быть в составе двух родителей;
+    - в графе композиции нет циклов.
+    """
+    edges: dict[str, set[str]] = {}
+    child_parents: dict[str, set[str]] = {}
+
+    for obj in objects.values():
+        params = registry.effective_params(obj.class_id)
+        for param_id, param in params.items():
+            if param.type != "composition" or not getattr(param, "strict", False):
+                continue
+            for ref_id in obj.values.get(param_id) or []:
+                edges.setdefault(obj.id, set()).add(ref_id)
+                child_parents.setdefault(ref_id, set()).add(obj.id)
+
+    for child_id, parents in child_parents.items():
+        if len(parents) > 1:
+            raise ConfigError(
+                f"Объект {child_id!r} входит в состав нескольких родителей "
+                f"(строгая композиция): {sorted(parents)}"
+            )
+
+    color: dict[str, int] = {}
+
+    def dfs(node: str) -> bool:
+        color[node] = 1
+        for child in edges.get(node, ()):
+            c = color.get(child, 0)
+            if c == 1:
+                return True
+            if c == 0 and dfs(child):
+                return True
+        color[node] = 2
+        return False
+
+    for obj_id in objects:
+        if color.get(obj_id, 0) == 0 and dfs(obj_id):
+            raise ConfigError("Обнаружен цикл в композиции объектов")

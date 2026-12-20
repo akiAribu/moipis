@@ -7,9 +7,7 @@ from typing import Any
 
 
 class _Unset:
-    """Сентинел для отличия отсутствующего значения от явного null."""
-
-    def __repr__(self) -> str:  # pragma: no cover - удобство отладки
+    def __repr__(self) -> str:  # pragma: no cover
         return "<UNSET>"
 
 
@@ -22,24 +20,19 @@ class ParamDef:
 
     id: str
     title: str
-    type: str  # string | number | composition
+    type: str
     min: float | int | None = None
     max: float | int | None = None
     default: Any = UNSET
     ref_class: str | None = None
     quantity_min: int | None = None
     quantity_max: int | None = None
+    # Новое в 3.2: строгая композиция (один узел — у одного родителя, без циклов)
+    strict: bool = False
 
 
 @dataclass
 class DomainObject:
-    """Готовый объект предметной области.
-
-    Значения параметров-составов хранятся как список ID заранее
-    загруженных объектов. Именованные связи (`links`) — отдельный
-    от `values` словарь: имя связи → кортеж идентификаторов.
-    """
-
     id: str
     class_id: str
     values: dict[str, Any] = field(default_factory=dict)
@@ -48,8 +41,6 @@ class DomainObject:
 
 @dataclass(frozen=True)
 class User:
-    """Пользователь системы."""
-
     id: str
     name: str
     roles: tuple[str, ...] = ()
@@ -57,8 +48,6 @@ class User:
 
 @dataclass(frozen=True)
 class StateDef:
-    """Состояние шаблона процесса."""
-
     id: str
     title: str
     initial: bool = False
@@ -68,34 +57,41 @@ class StateDef:
 
 @dataclass(frozen=True)
 class EmitDef:
-    """Описание отправки события из перехода."""
-
     event: str
     link: str
+
+
+@dataclass(frozen=True)
+class SetValue:
+    """Новое в 3.2: обновление параметра объекта при срабатывании перехода."""
+
+    param: str
+    value: Any = UNSET
+    from_meta: str | None = None
 
 
 @dataclass(frozen=True)
 class TransitionDef:
     """Переход шаблона процесса.
 
-    `event is None` — переход по действию пользователя (используется
-    `action`). Иначе переход по событию: `action` пустой, а `source_link`
-    задаёт имя связи получателя для проверки отправителя.
+    Изменения относительно 3.1.2:
+    - `source_link: str | None` → `source_links: tuple[str, ...]` (несколько источников)
+    - добавлены `set_values` и `roles`
     """
 
     from_state: str
     action: str
     to_state: str
-    condition: Any  # Expression; Any, чтобы не создавать циклический импорт
+    condition: Any
     emits: tuple[EmitDef, ...] = ()
     event: str | None = None
-    source_link: str | None = None
+    source_links: tuple[str, ...] = ()
+    set_values: tuple[SetValue, ...] = ()
+    roles: tuple[str, ...] = ()
 
 
 @dataclass
 class ProcessTemplate:
-    """Неизменяемое описание процесса, общее для всех запусков."""
-
     id: str
     title: str
     class_id: str
@@ -112,8 +108,6 @@ class ProcessTemplate:
 
 @dataclass
 class ProcessInstance:
-    """Конкретный запуск процесса над объектом."""
-
     object_id: str
     template_id: str
     state: str
@@ -122,9 +116,7 @@ class ProcessInstance:
 
 @dataclass(frozen=True)
 class CommandResult:
-    """Результат обработки одной команды."""
-
-    result: str  # accepted | rejected | error
+    result: str
     reason: str | None = None
     reason_code: str | None = None
     state_before: str | None = None
@@ -145,8 +137,6 @@ class CommandResult:
 
 @dataclass(frozen=True)
 class PendingEvent:
-    """Ожидающее доставки сообщение о переходе источника."""
-
     event_id: str
     event: str
     source_id: str
@@ -156,8 +146,6 @@ class PendingEvent:
 
 @dataclass(frozen=True)
 class EventResult:
-    """Результат попытки обработки события получателем."""
-
     event_id: str
     event: str
     source: str

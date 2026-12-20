@@ -1,9 +1,4 @@
-"""Предикаты, агрегаторы и вычисление значений предметных объектов.
-
-Помимо проверок параметров объекта поддерживаются предикаты, которые
-смотрят на **связанные процессы**: текущее состояние и последнее
-успешное действие (`last_action`) объекта по именованной связи.
-"""
+"""Предикаты, агрегаторы и вычисление значений предметных объектов."""
 
 from __future__ import annotations
 
@@ -15,16 +10,25 @@ from .errors import ConfigError
 from .models import UNSET, DomainObject, ProcessInstance
 
 
-class ProcessLookup(Protocol):
-    """Контракт репозитория процессов, нужный предикатам."""
+def resolve_link(obj: DomainObject, link_name: str) -> tuple[str, ...]:
+    """ID связанных объектов: сначала из `links`, потом из composition."""
+    if link_name in obj.links:
+        return obj.links[link_name]
+    comp = obj.values.get(link_name)
+    if isinstance(comp, list):
+        return tuple(comp)
+    return ()
 
+
+class ProcessLookup(Protocol):
     def get(self, object_id: str) -> ProcessInstance | None: ...
 
 
 class AggregateRegistry:
-    """Заменяемый реестр агрегаторов для путей состава и связей."""
-
-    def __init__(self, funcs: dict[str, Callable[[Iterable[Any]], bool]] | None = None):
+    def __init__(
+        self,
+        funcs: dict[str, Callable[[Iterable[Any]], bool]] | None = None,
+    ):
         self._funcs = dict(funcs) if funcs is not None else {"all": all, "any": any}
 
     def get(self, name: str | None) -> Callable[[Iterable[Any]], bool]:
@@ -40,8 +44,9 @@ class AggregateRegistry:
 class EvalContext:
     """Контекст вычисления предиката.
 
-    `repository` опционален: если он не задан, предикаты по связанным
-    процессам всегда ложны.
+    Новое в 3.2: `meta` — метаданные текущей команды. Если в них есть ключ,
+    совпадающий с именем параметра *целевого* объекта, предикат использует
+    это значение вместо хранящегося в объекте.
     """
 
     object: DomainObject
@@ -49,30 +54,18 @@ class EvalContext:
     objects: dict[str, DomainObject]
     aggregates: AggregateRegistry
     repository: ProcessLookup | None = None
+    meta: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
 class Predicate:
-    """Именованный предикат из конфигурации.
-
-    Два режима:
-    - по параметру (`param`): `class`, `filled`, `in_range`, сравнения
-      (`=`, `!=`, `<`, `<=`, `>`, `>=`);
-    - по связям (`op: links_empty`): проверяет, что у объекта нет
-      связанных объектов по имени связи `link` (связь отсутствует или пуста);
-    - по связанному процессу (`process_link`): поле `state` или
-      `last_action`, оператор `=` или `!=`, обязательный `aggregate`.
-    """
-
     id: str
     op: str
     param: str | None = None
     value: Any = UNSET
     aggregate: str | None = None
     class_id: str | None = None
-    # связи объектов
     link: str | None = None
-    # связанные процессы
     process_link: str | None = None
     field: str | None = None
 
@@ -81,7 +74,6 @@ class Predicate:
             return self._eval_process(ctx)
 
         if self.op == "links_empty":
-            # Связь отсутствует или её список пуст (нет связанных объектов).
             if self.link is None:
                 return True
             return not ctx.object.links.get(self.link)
@@ -100,7 +92,11 @@ class Predicate:
             if param is None or param.type != "composition":
                 return False
 
-            refs = ctx.object.values.get(head)
+            # Новое в 3.2: meta-переопределение для composition-заголовка
+            if ctx.meta is not None and head in ctx.meta:
+                refs = ctx.meta[head]
+            else:
+                refs = ctx.object.values.get(head)
             if refs is None:
                 refs = []
             if not isinstance(refs, list):
@@ -121,17 +117,10 @@ class Predicate:
         return self._eval_scalar(ctx.object, self.param, ctx)
 
     def _eval_process(self, ctx: EvalContext) -> bool:
-        """Проверка состояния/последнего действия связанных процессов.
-
-        Правила задания 3-1-2:
-        - нет связи или список пуст → ложь (в том числе для `all`);
-        - процесс не запущен → ложь;
-        - `last_action` ещё не задан → ложь (включая `!=`);
-        - иначе — сравнение по `=`/`!=` и агрегатор из конфигурации.
-        """
         if self.process_link is None or self.field is None:
             return False
-        target_ids = ctx.object.links.get(self.process_link, ())
+        # Новое в 3.2: используем resolve_link (links или composition)
+        target_ids = resolve_link(ctx.object, self.process_link)
         if not target_ids:
             return False
 
@@ -166,16 +155,17 @@ class Predicate:
         return ctx.aggregates.get(self.aggregate)(results)
 
     def _eval_scalar(
-        self,
-        obj: DomainObject,
-        param_id: str,
-        ctx: EvalContext,
+        self, obj: DomainObject, param_id: str, ctx: EvalContext
     ) -> bool:
         param = ctx.registry.param(obj.class_id, param_id)
         if param is None:
             return False
 
-        value = obj.values.get(param_id)
+        # Новое в 3.2: meta-переопределение для целевого объекта
+        if ctx.meta is not None and obj is ctx.object and param_id in ctx.meta:
+            value = ctx.meta[param_id]
+        else:
+            value = obj.values.get(param_id)
 
         if self.op == "filled":
             if param.type == "composition":
